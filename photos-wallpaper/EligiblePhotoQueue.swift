@@ -6,6 +6,10 @@ nonisolated struct WallpaperPhotoCandidate: Equatable, Sendable {
     let modificationDate: Date?
     let orientation: WallpaperOrientation
     let isScreenshot: Bool
+
+    func skipLogMessage(reason: String) -> String {
+        "Skipping Photos asset \(identifier) for wallpaper (\(reason))."
+    }
 }
 
 // The app target defaults to MainActor; providers use their own actors for Photos/Vision work.
@@ -20,6 +24,7 @@ final class EligiblePhotoQueue {
     static let capacity = 10
     static let searchLimit = 100
     private let source: any WallpaperCandidateProviding
+    private let log: (String) -> Void
     private(set) var ready: [WallpaperPhotoCandidate] = []
     private var refill: Task<Void, Never>?
     private var generation = UUID()
@@ -27,7 +32,10 @@ final class EligiblePhotoQueue {
     // Failures are not persisted or retried in this session, unless the asset is edited.
     private var failedVersions: [String: WallpaperPhotoCandidate] = [:]
 
-    init(source: any WallpaperCandidateProviding) { self.source = source }
+    init(source: any WallpaperCandidateProviding, log: @escaping (String) -> Void = { debugLog($0) }) {
+        self.source = source
+        self.log = log
+    }
 
     func invalidate() {
         generation = UUID()
@@ -48,16 +56,20 @@ final class EligiblePhotoQueue {
             for candidate in candidates {
                 guard !Task.isCancelled, generation == token,
                       Date() < deadline, ready.count < Self.capacity else { break }
-                guard !candidate.isScreenshot,
-                      failedVersions[candidate.identifier] != candidate else { continue }
+                if candidate.isScreenshot {
+                    log(candidate.skipLogMessage(reason: "screenshot"))
+                    continue
+                }
+                guard failedVersions[candidate.identifier] != candidate else { continue }
                 let utility = await source.isUtility(candidate)
                 guard !Task.isCancelled, generation == token else { break }
-                if let utility {
-                    if !utility {
-                        ready.append(candidate)
-                        wakeWaiters()
-                    }
-                } else {
+                switch utility {
+                case true?:
+                    log(candidate.skipLogMessage(reason: "Vision classified it as a utility image"))
+                case false?:
+                    ready.append(candidate)
+                    wakeWaiters()
+                case nil:
                     failedVersions[candidate.identifier] = candidate
                 }
             }

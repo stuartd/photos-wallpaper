@@ -65,7 +65,7 @@ Diagnostics entries may include:
 
 - wallpaper cycle timing and schedule changes
 - Photos permission state and library asset counts
-- selected Photos asset identifiers
+- Photos asset identifiers for selected photos and for candidates skipped as screenshots or utility images
 - generated wallpaper file paths
 - success or failure messages from wallpaper updates
 - app errors useful for troubleshooting

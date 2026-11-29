@@ -31,6 +31,22 @@ extension PhotosWallpaperTests {
         queue.invalidate()
     }
 
+    @Test func queueLogsPhotoIdentifiersAndReasonsForFilterSkips() async {
+        let screenshot = candidate("asset-1", screenshot: true)
+        let utility = candidate("asset-2")
+        let source = FakeWallpaperCandidateSource(photos: [screenshot, utility, candidate("asset-3"), candidate("asset-4")],
+            utility: [utility.identifier], failures: ["asset-3"])
+        var messages: [String] = []
+        let queue = EligiblePhotoQueue(source: source) { messages.append($0) }
+
+        queue.prewarm()
+        #expect(await waitForCondition { queue.ready.count == 1 })
+        #expect(messages.count == 2)
+        #expect(messages.contains { $0.contains(screenshot.identifier) && $0.contains("screenshot") })
+        #expect(messages.contains { $0.contains(utility.identifier) && $0.contains("utility image") })
+        queue.invalidate()
+    }
+
     @Test func utilityOnlyLibraryStopsAtSearchBoundAndReturnsNoPhoto() async {
         let photos = (0..<1_000).map { candidate("utility-\($0)") }
         let source = FakeWallpaperCandidateSource(photos: photos, utility: Set(photos.map(\.identifier)))

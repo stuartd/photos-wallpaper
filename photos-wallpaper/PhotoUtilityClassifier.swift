@@ -9,11 +9,23 @@ actor PhotoUtilityClassifier: WallpaperCandidateProviding {
     private var cache: PhotoUtilityCache?
 
     func candidates(limit: Int, excluding: Set<String>) -> [WallpaperPhotoCandidate] {
-        guard Self.canReadPhotos else { return [] }
+        guard Self.canReadPhotos, limit > 0 else { return [] }
+        let photos = PHAsset.fetchAssets(with: .image, options: nil)
+        let sampled = Self.sample(photos, limit: limit, excluding: excluding)
+        let nonScreenshotIdentifiers = sampled.lazy.filter { !$0.isScreenshot }.map(\.identifier)
+        let screenshotCount = sampled.count - nonScreenshotIdentifiers.count
+        guard screenshotCount > 0, sampled.count == limit, photos.count > sampled.count else { return sampled }
+
+        // Replace sampled screenshots without letting them use up the Vision search budget.
         let options = PHFetchOptions()
-        // Exclude screenshots in the metadata query, even in a library dominated by screenshots.
         options.predicate = NSPredicate(format: "(mediaSubtypes & %d) == 0", Int(PHAssetMediaSubtype.photoScreenshot.rawValue))
-        let photos = PHAsset.fetchAssets(with: .image, options: options)
+        let nonScreenshots = PHAsset.fetchAssets(with: .image, options: options)
+        return sampled + Self.sample(nonScreenshots, limit: screenshotCount,
+            excluding: excluding.union(nonScreenshotIdentifiers))
+    }
+
+    nonisolated private static func sample(_ photos: PHFetchResult<PHAsset>, limit: Int,
+                                          excluding: Set<String>) -> [WallpaperPhotoCandidate] {
         // Partial Fisher-Yates sampling: O(limit) metadata, no full-library array or scan.
         var swaps: [Int: Int] = [:]
         var result: [WallpaperPhotoCandidate] = []
@@ -34,7 +46,11 @@ actor PhotoUtilityClassifier: WallpaperCandidateProviding {
         var current: [WallpaperPhotoCandidate] = []
         assets.enumerateObjects { asset, _, _ in
             let candidate = Self.candidate(asset)
-            if !candidate.isScreenshot, candidates.contains(candidate) { current.append(candidate) }
+            if candidate.isScreenshot {
+                debugLog(candidate.skipLogMessage(reason: "screenshot"))
+            } else if candidates.contains(candidate) {
+                current.append(candidate)
+            }
         }
         return current
     }

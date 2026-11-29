@@ -208,6 +208,63 @@ final class PlainTextLogRefresher {
     }
 }
 
+@MainActor
+private final class SearchableLogWindow: NSWindow, NSToolbarDelegate {
+    private static let findItemIdentifier = NSToolbarItem.Identifier("Find")
+    private let findMenu = NSMenu(title: "Find")
+
+    func addFindToolbar(for textView: NSTextView) {
+        findMenu.items = [
+            findCommand("Find…", action: .showFindInterface, key: "f", target: textView),
+            findCommand("Find Next", action: .nextMatch, key: "g", target: textView),
+            // AppKit displays an uppercase key equivalent with the Shift modifier.
+            findCommand("Find Previous", action: .previousMatch, key: "G", target: textView)
+        ]
+
+        let toolbar = NSToolbar(identifier: "LogWindow")
+        toolbar.delegate = self
+        self.toolbar = toolbar
+        toolbarStyle = .unifiedCompact
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        findMenu.performKeyEquivalent(with: event) || super.performKeyEquivalent(with: event)
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.flexibleSpace, Self.findItemIdentifier]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        guard identifier == Self.findItemIdentifier,
+              let find = findMenu.item(withTag: NSTextFinder.Action.showFindInterface.rawValue) else { return nil }
+
+        let item = NSMenuToolbarItem(itemIdentifier: identifier)
+        item.label = findMenu.title
+        item.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: findMenu.title)
+        item.toolTip = "\(findMenu.title) (⌘F)"
+        item.menu = findMenu
+        item.showsIndicator = true
+        item.target = find.target
+        item.action = find.action
+        item.tag = find.tag
+        return item
+    }
+
+    private func findCommand(_ title: String, action: NSTextFinder.Action, key: String,
+                             target: NSTextView) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: #selector(NSResponder.performTextFinderAction(_:)), keyEquivalent: key)
+        item.tag = action.rawValue
+        item.target = target
+        return item
+    }
+}
+
 /// Shows plain-text app logs in a read-only window owned by Photos Wallpaper.
 @MainActor
 final class PlainTextLogWindow: NSObject, NSWindowDelegate {
@@ -249,11 +306,13 @@ final class PlainTextLogWindow: NSObject, NSWindowDelegate {
         scrollView.autohidesScrollers = true
         scrollView.documentView = textView
 
-        let window = NSWindow(contentViewController: NSViewController())
+        let window = SearchableLogWindow(contentViewController: NSViewController())
         window.title = title
         window.delegate = self
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.contentView = scrollView
+        window.initialFirstResponder = textView
+        window.addFindToolbar(for: textView)
         window.setContentSize(Self.windowSize(for: text, font: font))
         window.center()
         window.isReleasedWhenClosed = false
@@ -283,6 +342,7 @@ final class PlainTextLogWindow: NSObject, NSWindowDelegate {
         textView.font = font
         textView.isEditable = false
         textView.isSelectable = true
+        textView.usesFindBar = true
         textView.isRichText = false
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
@@ -298,18 +358,18 @@ final class PlainTextLogWindow: NSObject, NSWindowDelegate {
 
     @MainActor
     private func updateTextView(_ textView: NSTextView, with text: String) {
-        let wasNearBottom = isScrolledNearBottom(textView)
+        let previousText = textView.string
+        guard text != previousText else { return }
+        let shouldFollowTail = textView.enclosingScrollView?.isFindBarVisible != true && isScrolledNearBottom(textView)
         let previousFirstVisibleCharacterIndex = firstVisibleCharacterIndex(in: textView)
 
-        if text.hasPrefix(textView.string) {
-            let appendedText = String(text.dropFirst(textView.string.count))
-            if !appendedText.isEmpty {
-                let attributes: [NSAttributedString.Key: Any] = [
-                    .font: textView.font ?? NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
-                    .foregroundColor: NSColor.textColor
-                ]
-                textView.textStorage?.append(NSAttributedString(string: appendedText, attributes: attributes))
-            }
+        if text.hasPrefix(previousText) {
+            let appendedText = String(text.dropFirst(previousText.count))
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: textView.font ?? NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
+                .foregroundColor: NSColor.textColor
+            ]
+            textView.textStorage?.append(NSAttributedString(string: appendedText, attributes: attributes))
         } else {
             textView.string = text
         }
@@ -318,7 +378,7 @@ final class PlainTextLogWindow: NSObject, NSWindowDelegate {
             textView.layoutManager?.ensureLayout(for: textContainer)
         }
 
-        if wasNearBottom {
+        if shouldFollowTail {
             scrollToBottom(textView)
         } else if let previousFirstVisibleCharacterIndex {
             let characterIndex = min(previousFirstVisibleCharacterIndex, max((textView.string as NSString).length - 1, 0))
