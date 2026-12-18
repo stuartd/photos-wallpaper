@@ -37,7 +37,9 @@ The app stores a few settings locally on your Mac:
 
 The app filters screenshots, receipts and documents from all scheduled and manual wallpaper changes. It excludes screenshots using Photos metadata and uses Apple's Vision framework on-device to identify utility images such as receipts and documents. This is a best-effort filter; aesthetic quality scores do not affect selection. Vision utility classification requires macOS 15 or later; on older supported Macs, only screenshot exclusion is available.
 
-Classification uses a temporary, upright rendition up to 512 pixels from Photos. If needed, Photos may download it through your existing iCloud Photos settings. The app keeps up to ten eligible photo references ready for rotation; it does not retain these classification images. Successful utility classifications are cached locally, with the Photos asset identifier and last-edit date, in a bounded cache. Edited photos can be classified again. Failed classifications are skipped without retrying during the current session.
+With a schedule selected, the app keeps up to ten eligible photo references ready for rotation. With No Schedule selected, the app accesses your Photos library only when you use a command that needs it, such as “Change Wallpaper Now” or “Find Current Wallpaper in Photos”.
+
+Classification uses a temporary, upright rendition up to 512 pixels from Photos. If needed, Photos may download it through your existing iCloud Photos settings. The app releases these images after classification. Successful utility classifications are cached locally, with the Photos asset identifier and last-edit date, in a bounded cache. Edited photos can be classified again. Failed classifications are skipped without retrying during the current session.
 
 ## Login and Wake Scheduling
 

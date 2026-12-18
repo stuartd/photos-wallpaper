@@ -77,6 +77,17 @@ extension PhotosWallpaperTests {
         queue.invalidate()
     }
 
+    @Test func onDemandSelectionLeavesNoPhotosQueuedAndOnlyClassifiesWhatItNeeds() async {
+        let wide = candidate("wide")
+        let tall = candidate("tall", orientation: .portrait)
+        let source = FakeWallpaperCandidateSource(photos: [wide, tall, candidate("unused")])
+        let queue = EligiblePhotoQueue(source: source)
+
+        #expect(await queue.selectOnDemand(for: [.portrait, .landscape]) == [tall, wide])
+        #expect(queue.ready.isEmpty)
+        #expect(await source.classifications == [wide.identifier, tall.identifier])
+    }
+
     @Test func invalidationDiscardsLateClassification() async {
         let source = FakeWallpaperCandidateSource(photos: [candidate("slow")], blocked: "slow")
         let queue = EligiblePhotoQueue(source: source)

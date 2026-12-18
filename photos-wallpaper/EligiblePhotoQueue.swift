@@ -50,28 +50,10 @@ final class EligiblePhotoQueue {
         let token = generation
         refill = Task { [weak self] in
             guard let self else { return }
-            let deadline = Date().addingTimeInterval(20)
-            let candidates = await source.candidates(limit: Self.searchLimit,
-                excluding: Set(ready.map(\.identifier)))
-            for candidate in candidates {
-                guard !Task.isCancelled, generation == token,
-                      Date() < deadline, ready.count < Self.capacity else { break }
-                if candidate.isScreenshot {
-                    log(candidate.skipLogMessage(reason: "screenshot"))
-                    continue
-                }
-                guard failedVersions[candidate.identifier] != candidate else { continue }
-                let utility = await source.isUtility(candidate)
-                guard !Task.isCancelled, generation == token else { break }
-                switch utility {
-                case true?:
-                    log(candidate.skipLogMessage(reason: "Vision classified it as a utility image"))
-                case false?:
-                    ready.append(candidate)
-                    wakeWaiters()
-                case nil:
-                    failedVersions[candidate.identifier] = candidate
-                }
+            await search(excluding: Set(ready.map(\.identifier))) { candidate in
+                self.ready.append(candidate)
+                self.wakeWaiters()
+                return self.ready.count < Self.capacity
             }
             guard generation == token else { return }
             refill = nil
@@ -80,7 +62,7 @@ final class EligiblePhotoQueue {
     }
 
     func take(for orientations: [WallpaperOrientation]) async -> [WallpaperPhotoCandidate] {
-        guard !orientations.isEmpty else { return [] }
+        guard !orientations.isEmpty, !Task.isCancelled else { return [] }
         let token = generation
         if ready.isEmpty {
             prewarm()
@@ -93,18 +75,63 @@ final class EligiblePhotoQueue {
         guard !Task.isCancelled, token == generation else { return [] }
         let valid = Set(current.map(\.identifier))
         ready.removeAll { snapshot.contains($0) && !valid.contains($0.identifier) }
+        let selected = Self.select(for: orientations, from: &ready, valid: valid)
+        if !selected.isEmpty { prewarm() }
+        return selected
+    }
+
+    /// Manual changes with no schedule search only for the displays in this request.
+    func selectOnDemand(for orientations: [WallpaperOrientation]) async -> [WallpaperPhotoCandidate] {
+        guard !orientations.isEmpty else { return [] }
+        let limit = min(orientations.count, Self.capacity)
+        var candidates: [WallpaperPhotoCandidate] = []
+        await search(excluding: []) { candidate in
+            candidates.append(candidate)
+            return candidates.count < limit
+        }
+        guard !Task.isCancelled, !candidates.isEmpty else { return [] }
+        let current = await source.currentCandidates(candidates)
+        guard !Task.isCancelled else { return [] }
+        return Self.select(for: orientations, from: &candidates, valid: Set(current.map(\.identifier)))
+    }
+
+    private func search(excluding: Set<String>, accept: (WallpaperPhotoCandidate) -> Bool) async {
+        guard !Task.isCancelled else { return }
+        let deadline = Date().addingTimeInterval(20)
+        let candidates = await source.candidates(limit: Self.searchLimit, excluding: excluding)
+        for candidate in candidates {
+            guard !Task.isCancelled, Date() < deadline else { return }
+            if candidate.isScreenshot {
+                log(candidate.skipLogMessage(reason: "screenshot"))
+                continue
+            }
+            guard failedVersions[candidate.identifier] != candidate else { continue }
+            let utility = await source.isUtility(candidate)
+            guard !Task.isCancelled else { return }
+            switch utility {
+            case true?:
+                log(candidate.skipLogMessage(reason: "Vision classified it as a utility image"))
+            case false?:
+                guard accept(candidate) else { return }
+            case nil:
+                failedVersions[candidate.identifier] = candidate
+            }
+        }
+    }
+
+    private static func select(for orientations: [WallpaperOrientation], from candidates: inout [WallpaperPhotoCandidate],
+                               valid: Set<String>) -> [WallpaperPhotoCandidate] {
         var selected: [WallpaperPhotoCandidate] = []
         for orientation in orientations {
-            let available = ready.indices.filter { valid.contains(ready[$0].identifier) }
+            let available = candidates.indices.filter { valid.contains(candidates[$0].identifier) }
             if let fallbackIndex = available.first {
-                let index = available.first { orientation == .square || ready[$0].orientation == orientation } ?? fallbackIndex
-                selected.append(ready.remove(at: index))
+                let index = available.first { orientation == .square || candidates[$0].orientation == orientation } ?? fallbackIndex
+                selected.append(candidates.remove(at: index))
             } else if let fallback = selected.first {
                 // A small eligible library can still serve every display.
                 selected.append(fallback)
             }
         }
-        if !selected.isEmpty { prewarm() }
         return selected
     }
 

@@ -45,6 +45,7 @@ extension PhotosWallpaperTests {
         let expectedIntervals: [TimeInterval] = [15 * 60]
         #expect(scheduler.scheduledIntervals == expectedIntervals)
         #expect(photoManager.requestPhotoAccessCallCount == 1)
+        #expect(photoManager.backgroundPhotoPreparationChanges == [true])
     }
 
     @Test func savedFrequencyMarksControllerWaitingForPhotoAuthorizationOnLaunch() {
@@ -111,6 +112,35 @@ extension PhotosWallpaperTests {
         )
 
         #expect(photoManager.requestPhotoAccessCallCount == 0)
+        #expect(photoManager.backgroundPhotoPreparationChanges == [false])
+    }
+
+    @Test func turningOffScheduleIgnoresQueuedAutomaticWork() async throws {
+        let defaults = FakeDefaults()
+        let scheduler = FakeTimerScheduler()
+        let photoManager = FakePhotoManager()
+        let controller = WallpaperCycleController(
+            photoManager: photoManager,
+            defaults: defaults,
+            historyLogger: FakeWallpaperHistoryLogger(),
+            notifier: FakeWallpaperCycleNotifier(),
+            screenProvider: FakeScreenProvider(screens: []),
+            wakeEventObserver: FakeWakeEventObserver(),
+            timerScheduler: scheduler,
+            screenSleepStateProvider: FakeScreenSleepStateProvider(),
+            activeUserSessionProvider: FakeActiveUserSessionProvider(appOwnsActiveConsoleSession: false)
+        )
+
+        controller.frequency = .minute
+        let timer = try #require(scheduler.createdTimers.first)
+        timer.fire()
+        photoManager.notifyPhotoAuthorizationDidChange()
+        controller.frequency = nil
+        await Task.yield()
+
+        #expect(photoManager.backgroundPhotoPreparationChanges == [false, true, false])
+        #expect(photoManager.requestPhotoAccessCallCount == 1)
+        #expect(defaults.storage["nextScheduledCycleDueAt"] == nil)
     }
 
     @Test func selectingScheduledFrequencyRequestsPhotoAccessWithoutChangingWallpaper() {

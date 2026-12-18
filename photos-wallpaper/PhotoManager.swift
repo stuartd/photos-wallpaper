@@ -54,6 +54,7 @@ enum PhotosWallpaperAlbumAddResult: Equatable {
 @MainActor
 protocol PhotoManaging: AnyObject {
     func addPhotoAuthorizationChangeHandler(_ handler: @escaping () -> Void)
+    func setBackgroundPhotoPreparationEnabled(_ enabled: Bool)
     func requestRandomPhotos(for displayOrientations: [WallpaperOrientation], completion: @escaping @MainActor (PhotoSelectionResult) -> Void) -> PhotoImageRequest
     func requestPhotoAccessIfNeeded() -> PhotoAccessPreflightResult
     func identifier(for asset: PHAsset) -> String
@@ -84,7 +85,8 @@ final class PhotoManager: PhotoManaging {
     private let screenProvider: ScreenProviding
     private let cacheDirectoryURL: URL?
     private lazy var eligiblePhotos = EligiblePhotoQueue(source: PhotoUtilityClassifier())
-    private var libraryObserver: WallpaperLibraryChangeObserver?
+    private var libraryObserver: (observer: WallpaperLibraryChangeObserver, id: UUID)?
+    private var preparesPhotosInBackground = false
     private var hasRequestedPhotoAccess = false
     private let albumQueue = AlbumRequestQueue()
     private var albumIdentifier: String?
@@ -97,25 +99,37 @@ final class PhotoManager: PhotoManaging {
         self.wallpaperManager = wallpaperManager ?? WallpaperManager()
         self.screenProvider = screenProvider ?? AppKitScreenProvider()
         self.cacheDirectoryURL = cacheDirectoryURL
-        Task { [weak self] in self?.prepareEligiblePhotosIfAuthorized() }
     }
 
     func addPhotoAuthorizationChangeHandler(_ handler: @escaping () -> Void) {
         photoAuthorizationChangeHandlers.append(handler)
     }
 
-    private func prepareEligiblePhotosIfAuthorized() {
-        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        guard status == .authorized || status == .limited else { return }
+    func setBackgroundPhotoPreparationEnabled(_ enabled: Bool) {
+        preparesPhotosInBackground = enabled
+        if !enabled, let libraryObserver {
+            self.libraryObserver = nil
+            eligiblePhotos.invalidate()
+            PHPhotoLibrary.shared().unregisterChangeObserver(libraryObserver.observer)
+        }
+    }
+
+    private func prepareEligiblePhotos() {
+        guard preparesPhotosInBackground else { return }
         if libraryObserver == nil {
+            let id = UUID()
             let observer = WallpaperLibraryChangeObserver { [weak self] in
                 Task { @MainActor [weak self] in
-                    self?.eligiblePhotos.invalidate()
-                    self?.prepareEligiblePhotosIfAuthorized()
+                    guard let self, libraryObserver?.id == id else { return }
+                    eligiblePhotos.invalidate()
+                    let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+                    if status == .authorized || status == .limited {
+                        eligiblePhotos.prewarm()
+                    }
                 }
             }
+            libraryObserver = (observer, id)
             PHPhotoLibrary.shared().register(observer)
-            libraryObserver = observer
         }
         eligiblePhotos.prewarm()
     }
@@ -138,8 +152,12 @@ final class PhotoManager: PhotoManaging {
         case .ready: break
         }
         let task = Task { [weak self] in
-            guard let self else { return }
-            let selected = await eligiblePhotos.take(for: displayOrientations)
+            guard let self, !Task.isCancelled else { return }
+            let selected = if preparesPhotosInBackground {
+                await eligiblePhotos.take(for: displayOrientations)
+            } else {
+                await eligiblePhotos.selectOnDemand(for: displayOrientations)
+            }
             guard !Task.isCancelled else { return }
             // Recheck authorization after asynchronous classification, before resolving handles.
             switch PHPhotoLibrary.authorizationStatus(for: .readWrite) {
@@ -504,7 +522,7 @@ final class PhotoManager: PhotoManaging {
     func requestPhotoAccessIfNeeded() -> PhotoAccessPreflightResult {
         switch PHPhotoLibrary.authorizationStatus(for: .readWrite) {
         case .authorized, .limited:
-            prepareEligiblePhotosIfAuthorized()
+            prepareEligiblePhotos()
             return .ready
         case .notDetermined:
             break

@@ -9,7 +9,7 @@ actor PhotoUtilityClassifier: WallpaperCandidateProviding {
     private var cache: PhotoUtilityCache?
 
     func candidates(limit: Int, excluding: Set<String>) -> [WallpaperPhotoCandidate] {
-        guard Self.canReadPhotos, limit > 0 else { return [] }
+        guard !Task.isCancelled, Self.canReadPhotos, limit > 0 else { return [] }
         let photos = PHAsset.fetchAssets(with: .image, options: nil)
         let sampled = Self.sample(photos, limit: limit, excluding: excluding)
         let nonScreenshotIdentifiers = sampled.lazy.filter { !$0.isScreenshot }.map(\.identifier)
@@ -41,7 +41,7 @@ actor PhotoUtilityClassifier: WallpaperCandidateProviding {
     }
 
     func currentCandidates(_ candidates: [WallpaperPhotoCandidate]) -> [WallpaperPhotoCandidate] {
-        guard Self.canReadPhotos else { return [] }
+        guard !Task.isCancelled, Self.canReadPhotos else { return [] }
         let assets = PHAsset.fetchAssets(withLocalIdentifiers: candidates.map(\.identifier), options: nil)
         var current: [WallpaperPhotoCandidate] = []
         assets.enumerateObjects { asset, _, _ in
@@ -56,7 +56,7 @@ actor PhotoUtilityClassifier: WallpaperCandidateProviding {
     }
 
     func isUtility(_ candidate: WallpaperPhotoCandidate) async -> Bool? {
-        guard Self.canReadPhotos, !Task.isCancelled else { return nil }
+        guard !Task.isCancelled, Self.canReadPhotos else { return nil }
         // Vision utility classification requires macOS 15. Older supported Macs still exclude
         // screenshots via PhotoKit, but cannot run this part of the best-effort filter.
         if #unavailable(macOS 15.0) { return false }
@@ -94,33 +94,36 @@ actor PhotoUtilityClassifier: WallpaperCandidateProviding {
     /// PhotoKit supplies an upright, edited rendition. Vision sees its full aspect ratio at 512px;
     /// this temporary image is released after classification, never added to the reference queue.
     nonisolated private static func thumbnail(for asset: PHAsset) async -> CGImage? {
-        await withCheckedContinuation { continuation in
-            let pending = LockedValue<CheckedContinuation<CGImage?, Never>?>(continuation)
-            // Serialize completion and timeout so the continuation can be resumed only once.
-            let completionQueue = DispatchQueue(label: "photos-wallpaper.utility-thumbnail")
-            let manager = PHImageManager.default()
-            let options = PHImageRequestOptions()
-            options.deliveryMode = .highQualityFormat
-            options.resizeMode = .fast
-            options.isNetworkAccessAllowed = true
-            options.version = .current
-            let requestID = manager.requestImage(for: asset, targetSize: CGSize(width: 512, height: 512),
-                contentMode: .aspectFit, options: options) { image, info in
-                guard (info?[PHImageResultIsDegradedKey] as? Bool) != true else { return }
-                let cgImage = image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
-                completionQueue.async {
-                    guard let continuation = pending.get() else { return }
-                    pending.set(nil)
-                    continuation.resume(returning: cgImage)
-                }
+        guard !Task.isCancelled else { return nil }
+        let (images, continuation) = AsyncStream<CGImage>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let manager = PHImageManager.default()
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .highQualityFormat
+        options.resizeMode = .fast
+        options.isNetworkAccessAllowed = true
+        options.version = .current
+        let requestID = manager.requestImage(for: asset, targetSize: CGSize(width: 512, height: 512),
+            contentMode: .aspectFit, options: options) { image, info in
+            guard (info?[PHImageResultIsDegradedKey] as? Bool) != true else { return }
+            if let cgImage = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                continuation.yield(cgImage)
             }
-            completionQueue.asyncAfter(deadline: .now() + 2) {
-                guard let continuation = pending.get() else { return }
-                pending.set(nil)
+            continuation.finish()
+        }
+        continuation.onTermination = { termination in
+            if case .cancelled = termination {
                 manager.cancelImageRequest(requestID)
-                continuation.resume(returning: nil)
             }
         }
+        let timeout = Task {
+            do { try await Task.sleep(for: .seconds(2)) }
+            catch { return }
+            continuation.finish()
+            manager.cancelImageRequest(requestID)
+        }
+        defer { timeout.cancel() }
+        var iterator = images.makeAsyncIterator()
+        return await iterator.next()
     }
 }
 

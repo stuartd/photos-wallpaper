@@ -45,6 +45,7 @@ final class FakePhotoManager: PhotoManaging {
     var pendingDisplayNames: [() -> Void] = []
     private(set) var getRandomPhotosCallCount = 0
     private(set) var requestPhotoAccessCallCount = 0
+    private(set) var backgroundPhotoPreparationChanges: [Bool] = []
     private(set) var requestedPhotoCount = 0
     private(set) var requestedDisplayOrientations: [[WallpaperOrientation]] = []
     private(set) var requestedAssets: [PHAsset] = []
@@ -86,6 +87,10 @@ final class FakePhotoManager: PhotoManaging {
 
     func notifyPhotoAuthorizationDidChange() {
         photoAuthorizationChangeHandlers.forEach { $0() }
+    }
+
+    func setBackgroundPhotoPreparationEnabled(_ enabled: Bool) {
+        backgroundPhotoPreparationChanges.append(enabled)
     }
 
     func requestRandomPhotos(for displayOrientations: [WallpaperOrientation],

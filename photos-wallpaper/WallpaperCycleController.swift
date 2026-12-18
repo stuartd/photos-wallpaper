@@ -810,6 +810,7 @@ enum WallpaperPhotoSelector {
         isAwaitingActiveSessionAfterLoginScheduleWake = false
         lastAutomaticLoginCycleStartedAt = nil
 
+        photoManager.setBackgroundPhotoPreparationEnabled(frequency != nil)
         guard let frequency else {
             isWaitingForSchedulePhotoAuthorization = false
             clearStoredScheduledCycleDueAt()
@@ -1059,6 +1060,7 @@ enum WallpaperPhotoSelector {
     /// The method stays on the main actor because it touches AppKit screen objects and because the
     /// surrounding UI state (`@Published frequency`, notification gating) is actor-isolated.
     private func tick(trigger: WallpaperCycleTrigger, resumingAuthorization: Bool = false) {
+        guard trigger == .manual || frequency != nil else { return }
         if trigger.requiresActiveUserSession && !activeUserSessionProvider.appOwnsActiveConsoleSession {
             if deferScheduledCycleIfNeeded(trigger: trigger) {
                 debugLog("WallpaperCycleController: skipping \(trigger.logDescription) wallpaper cycle because this app's user session is not the active console session.")
@@ -1358,6 +1360,7 @@ enum WallpaperPhotoSelector {
 
     private func handlePhotoAuthorizationDidChange() {
         isWaitingForPhotoAuthorization = false
+        guard frequency != nil || pendingAuthorizationRetryTrigger != nil else { return }
         let wasWaitingForSchedulePhotoAuthorization = isWaitingForSchedulePhotoAuthorization
 
         switch photoManager.requestPhotoAccessIfNeeded() {
