@@ -47,7 +47,7 @@ To run schedules such as "When I log in" at the right time, Photos Wallpaper rea
 
 ## Wallpaper History
 
-When a wallpaper is applied, Photos Wallpaper writes a plain-text history entry for the current app session. You can view this from the app's Help menu.
+When a wallpaper is applied, Photos Wallpaper writes a plain-text history entry for the current app session. You can view this from the app's Logs menu.
 
 History entries may include:
 
@@ -61,7 +61,7 @@ History entries are kept for the current app session and cleared when Photos Wal
 
 ## Runtime Diagnostics
 
-Photos Wallpaper also keeps a local diagnostics log to make troubleshooting possible. You can view this from the app's Help menu.
+Photos Wallpaper also keeps a local diagnostics log to make troubleshooting possible. You can view this from the app's Logs menu.
 
 Diagnostics entries may include:
 

@@ -200,6 +200,19 @@ struct photos_wallpaperApp: App {
 
             Divider()
 
+            Menu("Logs") {
+                Button("Show Wallpaper History") {
+                    prepareForUserInitiatedSurface()
+                    historyLogger.openHistoryLog()
+                }
+
+                Button("Show Runtime Log") {
+                    prepareForUserInitiatedSurface()
+                    runtimeLogger.openRuntimeLog()
+                }
+            }
+            .disabled(isMenuInteractionDisabled)
+
             Menu("Help") {
                 Button("Contact Support…") {
                     prepareForUserInitiatedSurface()
@@ -209,18 +222,6 @@ struct photos_wallpaperApp: App {
                 Button("Privacy Policy") {
                     prepareForUserInitiatedSurface()
                     documentOpener.openPrivacyDocument()
-                }
-
-                Divider()
-
-                Button("Show Wallpaper History") {
-                    prepareForUserInitiatedSurface()
-                    historyLogger.openHistoryLog()
-                }
-
-                Button("Show Runtime Log") {
-                    prepareForUserInitiatedSurface()
-                    runtimeLogger.openRuntimeLog()
                 }
             }
             .disabled(isMenuInteractionDisabled)
