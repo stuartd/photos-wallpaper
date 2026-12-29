@@ -178,6 +178,7 @@ extension PhotosWallpaperTests {
 
     @available(macOS 15, *)
     @Test func swiftUIErrorCommandIsOptionAlternateAndOpensItsOwnLog() throws {
+        _ = NSApplication.shared
         var opened: [String] = []
         let menu = NSHostingMenu(rootView: DiagnosticLogCommands(
             showRuntime: { opened.append("runtime") }, showErrors: { opened.append("errors") }))
@@ -190,5 +191,32 @@ extension PhotosWallpaperTests {
         menu.performActionForItem(at: menu.index(of: runtime))
         menu.performActionForItem(at: menu.index(of: errors))
         #expect(opened == ["runtime", "errors"])
+    }
+
+    @available(macOS 15, *)
+    @Test func logSubmenuReservesWidthForBothModifierStates() throws {
+        _ = NSApplication.shared
+        let root = NSHostingMenu(rootView: Menu("Diagnostics") {
+            Button("Wallpaper changes") {}
+            DiagnosticLogCommands(showRuntime: {}, showErrors: {})
+        })
+        root.update()
+        let submenu = try #require(root.items.first?.submenu)
+        submenu.update()
+
+        let appearance = MenuShortcutAppearance(title: "Unrelated shortcut", shortcut: .defaultShortcut,
+                                                notificationCenter: NotificationCenter())
+        appearance.prepare(root)
+
+        for alternateTitle in [DiagnosticLogCommands.runtimeTitle, DiagnosticLogCommands.errorTitle] {
+            let displayed = NSMenu()
+            displayed.items = try submenu.items.filter { $0.title != alternateTitle }.map { item in
+                let copy = try #require(item.copy() as? NSMenuItem)
+                copy.isAlternate = false
+                return copy
+            }
+            #expect(submenu.minimumWidth >= displayed.size.width)
+        }
+        #expect(root.minimumWidth == 0)
     }
 }

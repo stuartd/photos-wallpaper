@@ -101,6 +101,19 @@ struct DiagnosticLogCommands: View {
         }
     }
 
+    static func prepare(in menu: NSMenu) {
+        if #unavailable(macOS 15) {
+            prepareAlternate(in: menu)
+        }
+        guard menu.item(withTitle: errorTitle)?.isAlternate == true else { return }
+
+        // The alternate's Option indicator needs space even before AppKit displays it.
+        let width = menu.size.width
+        if menu.minimumWidth < width {
+            menu.minimumWidth = width
+        }
+    }
+
     // On macOS 14 SwiftUI builds both rows. Let AppKit swap them while Option
     // is held, keeping SwiftUI's original actions and enabled state.
     static func prepareAlternate(in menu: NSMenu) {

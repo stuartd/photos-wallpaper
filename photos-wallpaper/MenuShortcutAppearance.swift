@@ -151,9 +151,7 @@ final class MenuShortcutAppearance {
     }
 
     private func prepareItems(in menu: NSMenu) {
-        if #unavailable(macOS 15) {
-            DiagnosticLogCommands.prepareAlternate(in: menu)
-        }
+        DiagnosticLogCommands.prepare(in: menu)
         for item in menu.items {
             if item.title == title, !item.keyEquivalent.isEmpty {
                 shortcutItem = item
