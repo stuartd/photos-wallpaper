@@ -84,6 +84,34 @@ final class FirstRunStartupController: ObservableObject {
     }
 }
 
+struct DiagnosticLogCommands: View {
+    static let runtimeTitle = "Show Runtime Log"
+    static let errorTitle = "Show Error Log"
+    let showRuntime: () -> Void
+    let showErrors: () -> Void
+
+    var body: some View {
+        let runtime = Button(Self.runtimeTitle, action: showRuntime)
+        let errors = Button(Self.errorTitle, action: showErrors)
+        if #available(macOS 15, *) {
+            runtime.modifierKeyAlternate(.option) { errors }
+        } else {
+            runtime
+            errors
+        }
+    }
+
+    // On macOS 14 SwiftUI builds both rows. Let AppKit swap them while Option
+    // is held, keeping SwiftUI's original actions and enabled state.
+    static func prepareAlternate(in menu: NSMenu) {
+        guard let index = menu.items.firstIndex(where: { $0.title == runtimeTitle }),
+              index + 1 < menu.numberOfItems, let alternate = menu.item(at: index + 1),
+              alternate.title == errorTitle else { return }
+        alternate.keyEquivalentModifierMask = .option
+        alternate.isAlternate = true
+    }
+}
+
 @main
 /// The app is just a menu bar extra plus a long-lived controller.
 ///
@@ -114,6 +142,9 @@ struct photos_wallpaperApp: App {
 
     init() {
         self.singleInstanceLock = Self.acquireSingleInstanceLock()
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+            AppErrorLogger.shared.startMonitoring()
+        }
         self.runtimeLogger = AppRuntimeLogger.shared
 
         let firstRunStartupController = FirstRunStartupController()
@@ -206,9 +237,12 @@ struct photos_wallpaperApp: App {
                     historyLogger.openHistoryLog()
                 }
 
-                Button("Show Runtime Log") {
+                DiagnosticLogCommands {
                     prepareForUserInitiatedSurface()
                     runtimeLogger.openRuntimeLog()
+                } showErrors: {
+                    prepareForUserInitiatedSurface()
+                    AppErrorLogger.shared.openErrorLog()
                 }
             }
             .disabled(isMenuInteractionDisabled)

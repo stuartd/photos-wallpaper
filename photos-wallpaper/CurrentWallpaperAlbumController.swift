@@ -317,7 +317,8 @@ struct CurrentWallpaperAlbumAdder {
                 nextAlreadyInAlbumCount = alreadyInAlbumCount + 1
                 nextFailedAddCount = failedAddCount
             case .failure(let error):
-                debugLog("CurrentWallpaperAlbumAdder: failed to add current wallpaper \(index + 1) to the Photos Wallpaper album: \(error).")
+                debugLog("CurrentWallpaperAlbumAdder: failed to add current wallpaper \(index + 1) to the Photos Wallpaper album: \(error).",
+                         failure: .albumUpdate, error: error)
                 nextAddedCount = addedCount
                 nextAlreadyInAlbumCount = alreadyInAlbumCount
                 nextFailedAddCount = failedAddCount + 1

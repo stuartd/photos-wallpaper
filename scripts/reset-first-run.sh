@@ -39,6 +39,8 @@ if [[ -d "${APP_SUPPORT_DIR}" ]]; then
     for local_file in \
         "${APP_SUPPORT_DIR}/current-wallpapers.json" \
         "${APP_SUPPORT_DIR}/runtime.log" \
+        "${APP_SUPPORT_DIR}/errors.log" \
+        "${APP_SUPPORT_DIR}/session-running" \
         "${APP_SUPPORT_DIR}/wallpaper-history.log"; do
         if [[ -e "${local_file}" ]]; then
             if rm -f "${local_file}"; then

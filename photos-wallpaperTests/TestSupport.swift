@@ -35,7 +35,7 @@ final class FakePhotoManager: PhotoManaging {
     private let completesImageRequestsImmediately: Bool
     var photoSelectionOverride: PhotoSelectionResult?
     var photoAccessPreflightResult: PhotoAccessPreflightResult = .ready
-    private var pendingImageCompletions: [@MainActor (NSImage?) -> Void] = []
+    private var pendingImageCompletions: [@MainActor (PhotoImageResult) -> Void] = []
     private var photoAuthorizationChangeHandlers: [() -> Void] = []
     private(set) var cancelledImageRequestCount = 0
     var delaysPhotoSelection = false
@@ -182,20 +182,20 @@ final class FakePhotoManager: PhotoManaging {
         return .photos(foundAssets, missingIdentifierCount: missingIdentifierCount)
     }
 
-    func requestImage(for asset: PHAsset, targetSize: CGSize, completion: @escaping @MainActor (NSImage?) -> Void) -> PhotoImageRequest {
+    func requestImage(for asset: PHAsset, targetSize: CGSize, completion: @escaping @MainActor (PhotoImageResult) -> Void) -> PhotoImageRequest {
         requestedAssets.append(asset)
         requestedSizes.append(targetSize)
         if completesImageRequestsImmediately {
-            completion(NSImage(size: targetSize))
+            completion(.image(NSImage(size: targetSize)))
         } else {
             pendingImageCompletions.append(completion)
         }
         return PhotoImageRequest { [weak self] in self?.cancelledImageRequestCount += 1 }
     }
 
-    func completeFirstImageRequest(image: NSImage? = NSImage(size: CGSize(width: 1, height: 1))) {
+    func completeFirstImageRequest(_ result: PhotoImageResult = .image(NSImage(size: CGSize(width: 1, height: 1)))) {
         guard !pendingImageCompletions.isEmpty else { return }
-        pendingImageCompletions.removeFirst()(image)
+        pendingImageCompletions.removeFirst()(result)
     }
 
     func managedCurrentWallpaperIdentifiers() -> [String] {
@@ -206,7 +206,7 @@ final class FakePhotoManager: PhotoManaging {
         let completions = pendingImageCompletions
         pendingImageCompletions.removeAll()
         for completion in completions {
-            completion(NSImage(size: CGSize(width: 1, height: 1)))
+            completion(.image(NSImage(size: CGSize(width: 1, height: 1))))
         }
     }
 

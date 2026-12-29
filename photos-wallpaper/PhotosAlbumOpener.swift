@@ -58,7 +58,8 @@ final class AppKitPhotosAlbumOpener: PhotosAlbumOpening {
         if didOpen {
             debugLog("AppKitPhotosAlbumOpener: opened the Photos Wallpaper album in Photos.")
         } else {
-            debugLog("AppKitPhotosAlbumOpener: could not open the Photos Wallpaper album in Photos.")
+            debugLog("AppKitPhotosAlbumOpener: could not open the Photos Wallpaper album in Photos.",
+                     failure: .albumOpen)
         }
         return didOpen
     }
@@ -68,7 +69,7 @@ final class AppKitPhotosAlbumOpener: PhotosAlbumOpening {
         if didOpen {
             debugLog("AppKitPhotosAlbumOpener: opened Photos without selecting an album.")
         } else {
-            debugLog("AppKitPhotosAlbumOpener: could not open Photos.")
+            debugLog("AppKitPhotosAlbumOpener: could not open Photos.", failure: .photosOpen)
         }
         return didOpen
     }

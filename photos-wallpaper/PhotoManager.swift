@@ -32,6 +32,12 @@ enum PhotoAccessPreflightResult {
     case unavailable
 }
 
+enum PhotoImageResult {
+    case image(NSImage)
+    case failure(Error?)
+    case cancelled
+}
+
 enum PhotosWallpaperAlbumError: LocalizedError {
     case albumUnavailable
     case assetCouldNotBeAdded
@@ -62,7 +68,7 @@ protocol PhotoManaging: AnyObject {
     func findPhoto(localIdentifier: String) -> PhotoAssetLookupResult
     func findPhotos(localIdentifiers: [String]) -> PhotoAssetsLookupResult
     func managedCurrentWallpaperIdentifiers() -> [String]
-    func requestImage(for asset: PHAsset, targetSize: CGSize, completion: @escaping @MainActor (NSImage?) -> Void) -> PhotoImageRequest
+    func requestImage(for asset: PHAsset, targetSize: CGSize, completion: @escaping @MainActor (PhotoImageResult) -> Void) -> PhotoImageRequest
     func addToPhotosWallpaperAlbum(asset: PHAsset, completion: @escaping (Result<PhotosWallpaperAlbumAddResult, Error>) -> Void)
     func setImageAsWallpaper(_ image: NSImage, from asset: PHAsset, for screen: NSScreen) -> Bool
 }
@@ -311,7 +317,7 @@ final class PhotoManager: PhotoManaging {
     ///
     /// The Photos API is callback-based, so this remains asynchronous even though the rest of the
     /// app mostly uses direct method calls.
-    func requestImage(for asset: PHAsset, targetSize: CGSize, completion: @escaping @MainActor (NSImage?) -> Void) -> PhotoImageRequest {
+    func requestImage(for asset: PHAsset, targetSize: CGSize, completion: @escaping @MainActor (PhotoImageResult) -> Void) -> PhotoImageRequest {
         debugLog("PhotoManager: requesting image for asset \(asset.localIdentifier) at \(Int(targetSize.width))x\(Int(targetSize.height)).")
         
         let options = PHImageRequestOptions()
@@ -326,11 +332,15 @@ final class PhotoManager: PhotoManaging {
                                              contentMode: .aspectFill, options: options) { image, info in
             // Ignore intermediate representations and deliver all state changes on the main actor.
             guard (info?[PHImageResultIsDegradedKey] as? Bool) != true else { return }
-            let errorDescription = (info?[PHImageErrorKey] as? Error)?.localizedDescription
+            let error = info?[PHImageErrorKey] as? Error
             let cancelled = (info?[PHImageCancelledKey] as? Bool) == true
             Task { @MainActor in
-                if let errorDescription { debugLog("PhotoManager: image request failed: \(errorDescription)") }
-                completion(cancelled ? nil : image)
+                guard !cancelled else {
+                    completion(.cancelled)
+                    return
+                }
+                if let error { debugLog("PhotoManager: image request failed: \(error.localizedDescription)") }
+                completion(image.map(PhotoImageResult.image) ?? .failure(error))
             }
         }
         return PhotoImageRequest { manager.cancelImageRequest(requestID) }
@@ -387,7 +397,8 @@ final class PhotoManager: PhotoManaging {
         let screenDescription = screenNumber.map { "display ID \($0)" } ?? "unknown display"
         guard let wallpaperURL = wallpaperFileURL(forScreenIdentifier: screenIdentifier,
                                                    assetLocalIdentifier: assetLocalIdentifier) else {
-            debugLog("PhotoManager: could not create a wallpaper filename for \(screenDescription) because the Photos identifier was empty.")
+            debugLog("PhotoManager: could not create a wallpaper filename for \(screenDescription) because the Photos identifier was empty.",
+                     failure: .wallpaperFilename)
             return false
         }
 
@@ -395,7 +406,8 @@ final class PhotoManager: PhotoManaging {
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let jpegData = NSBitmapImageRep(cgImage: cgImage)
                 .representation(using: .jpeg, properties: [.compressionFactor: 0.9]) else {
-            debugLog("PhotoManager: failed to convert image into JPEG data for \(screenDescription).")
+            debugLog("PhotoManager: failed to convert image into JPEG data for \(screenDescription).",
+                     failure: .imageEncoding)
             return false
         }
 
@@ -413,7 +425,8 @@ final class PhotoManager: PhotoManaging {
             if !screenProvider.screens.contains(where: { wallpaperManager.desktopImageURL(for: $0) == wallpaperURL }) {
                 try? FileManager.default.removeItem(at: wallpaperURL)
             }
-            debugLog("PhotoManager: failed to set the wallpaper on \(screenDescription): \(error).")
+            debugLog("PhotoManager: failed to set the wallpaper on \(screenDescription): \(error).",
+                     failure: .wallpaperUpdate, error: error)
             return false
         }
     }
@@ -515,7 +528,8 @@ final class PhotoManager: PhotoManaging {
             try FileManager.default.removeItem(at: url)
             debugLog("PhotoManager: removed stale wallpaper cache file at \(url.path).")
         } catch {
-            debugLog("PhotoManager: failed to remove stale wallpaper cache file at \(url.path): \(error).")
+            debugLog("PhotoManager: failed to remove stale wallpaper cache file at \(url.path): \(error).",
+                     failure: .cacheCleanup, error: error)
         }
     }
 

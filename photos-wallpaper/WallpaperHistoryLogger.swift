@@ -80,9 +80,10 @@ nonisolated struct WallpaperHistoryEntryFormatter {
     }
 }
 
-nonisolated func debugLog(_ message: @autoclosure () -> String) {
+nonisolated func debugLog(_ message: @autoclosure () -> String, failure: AppFailure? = nil, error: Error? = nil) {
     let text = message()
     AppRuntimeLogger.shared.record(text)
+    if let failure { AppErrorLogger.shared.record(failure, error: error) }
 
     #if DEBUG
     print(text)
@@ -95,32 +96,67 @@ nonisolated final class BoundedLogFile {
     private let fileManager: FileManager
     private let maxSizeBytes: UInt64
     private let retainedLineCount: Int
+    private let headerPrefix: String?
 
-    init(logURL: URL, fileManager: FileManager = .default, maxSizeBytes: UInt64, retainedLineCount: Int) {
+    init(logURL: URL, fileManager: FileManager = .default, maxSizeBytes: UInt64,
+         retainedLineCount: Int, headerPrefix: String? = nil) {
         self.logURL = logURL
         self.fileManager = fileManager
         self.maxSizeBytes = maxSizeBytes
-        self.retainedLineCount = retainedLineCount
+        self.retainedLineCount = max(0, retainedLineCount)
+        self.headerPrefix = headerPrefix
     }
 
-    func append(_ text: String) throws {
-        try ensureLogFileExists()
+    func append(_ text: String, initialContents: @autoclosure () -> String = "",
+                rolloverHeader: @autoclosure () -> String = "") throws {
+        try ensureLogFileExists(initialContents: initialContents())
         guard !text.isEmpty else { return }
 
-        if let data = text.data(using: .utf8) {
-            try trimIfNeeded(forAdditionalBytes: UInt64(data.count))
-            let handle = try FileHandle(forWritingTo: logURL)
-            defer { try? handle.close() }
-            try handle.seekToEnd()
-            try handle.write(contentsOf: data)
+        let data = Data(text.utf8)
+        if try currentLogSize() + UInt64(data.count) > maxSizeBytes {
+            if let headerPrefix {
+                try rotateAndAppend(data, headerPrefix: headerPrefix, header: rolloverHeader())
+                return
+            }
+            let retainedText = try logLines().suffix(retainedLineCount).map { "\($0)\n" }.joined()
+            try retainedText.write(to: logURL, atomically: true, encoding: .utf8)
         }
+        let handle = try FileHandle(forWritingTo: logURL)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: data)
     }
 
-    func ensureLogFileExists() throws {
+    private func rotateAndAppend(_ data: Data, headerPrefix: String, header: String) throws {
+        var lines = try logLines()[...]
+        if let first = lines.first, first.hasPrefix(headerPrefix) {
+            lines.removeFirst()
+        }
+
+        var rolled = Data(header.utf8)
+        let requiredBytes = UInt64(rolled.count) + UInt64(data.count)
+        guard requiredBytes <= maxSizeBytes else { return }
+        var remainingBytes = maxSizeBytes - requiredBytes
+        var retained: [Substring] = []
+        for line in lines.suffix(retainedLineCount).reversed() {
+            let lineBytes = UInt64(line.utf8.count) + 1
+            guard lineBytes <= remainingBytes else { break }
+            retained.append(line)
+            remainingBytes -= lineBytes
+        }
+        for line in retained.reversed() {
+            rolled.append(contentsOf: line.utf8)
+            rolled.append(0x0A)
+        }
+        rolled.append(data)
+        try rolled.write(to: logURL, options: .atomic)
+    }
+
+    func ensureLogFileExists(initialContents: @autoclosure () -> String = "") throws {
         let directoryURL = logURL.deletingLastPathComponent()
         try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         if !fileManager.fileExists(atPath: logURL.path) {
-            try "".write(to: logURL, atomically: true, encoding: .utf8)
+            try initialContents().write(to: logURL, atomically: true, encoding: .utf8)
         }
     }
 
@@ -130,24 +166,13 @@ nonisolated final class BoundedLogFile {
         try "".write(to: logURL, atomically: true, encoding: .utf8)
     }
 
-    private func trimIfNeeded(forAdditionalBytes additionalBytes: UInt64) throws {
-        let currentSize = try currentLogSize()
-        guard currentSize > 0, currentSize + additionalBytes > maxSizeBytes else { return }
-
-        let retainedText = try retainedTailText()
-        try retainedText.write(to: logURL, atomically: true, encoding: .utf8)
-    }
-
-    private func retainedTailText() throws -> String {
-        guard retainedLineCount > 0 else { return "" }
+    private func logLines() throws -> [Substring] {
         let text = try String(contentsOf: logURL, encoding: .utf8)
         var lines = text.split(separator: "\n", omittingEmptySubsequences: false)
         if lines.last == "" {
             lines.removeLast()
         }
-        let retainedLines = lines.suffix(retainedLineCount)
-        guard !retainedLines.isEmpty else { return "" }
-        return retainedLines.joined(separator: "\n") + "\n"
+        return lines
     }
 
     private func currentLogSize() throws -> UInt64 {
@@ -157,7 +182,7 @@ nonisolated final class BoundedLogFile {
     }
 }
 
-nonisolated private enum AppLogStorage {
+nonisolated enum AppLogStorage {
     static func directoryURL(fileManager: FileManager) -> URL {
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
             return fileManager.temporaryDirectory
@@ -701,7 +726,8 @@ nonisolated final class WallpaperHistoryLogger: @unchecked Sendable, WallpaperHi
                                                            dateFormatter: dateFormatter) + "\n"
             try logFile.append(line)
         } catch {
-            debugLog("WallpaperHistoryLogger: failed to write a history entry: \(error).")
+            debugLog("WallpaperHistoryLogger: failed to write a history entry: \(error).",
+                     failure: .historyWrite, error: error)
         }
     }
 
@@ -709,7 +735,8 @@ nonisolated final class WallpaperHistoryLogger: @unchecked Sendable, WallpaperHi
         do {
             try logFile.reset()
         } catch {
-            debugLog("WallpaperHistoryLogger: failed to reset the history log: \(error).")
+            debugLog("WallpaperHistoryLogger: failed to reset the history log: \(error).",
+                     failure: .historyReset, error: error)
         }
     }
 
@@ -727,7 +754,8 @@ nonisolated final class WallpaperHistoryLogger: @unchecked Sendable, WallpaperHi
             }
             currentWallpaperIdentifiersByScreen = identifiersByScreen
         } catch {
-            debugLog("WallpaperHistoryLogger: failed to load the current wallpaper identifiers: \(error).")
+            debugLog("WallpaperHistoryLogger: failed to load the current wallpaper identifiers: \(error).",
+                     failure: .currentWallpaperRead, error: error)
         }
     }
 
@@ -744,7 +772,8 @@ nonisolated final class WallpaperHistoryLogger: @unchecked Sendable, WallpaperHi
             let data = try JSONEncoder().encode(wallpapers)
             try data.write(to: currentWallpapersURL, options: .atomic)
         } catch {
-            debugLog("WallpaperHistoryLogger: failed to save the current wallpaper identifiers: \(error).")
+            debugLog("WallpaperHistoryLogger: failed to save the current wallpaper identifiers: \(error).",
+                     failure: .currentWallpaperWrite, error: error)
         }
     }
 
