@@ -290,7 +290,6 @@ struct AppKitActiveUserSessionEventObserver: ActiveUserSessionEventObserving {
                                        queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.screensAreAsleep = screensAreAsleep
-                debugLog("AppKitScreenSleepStateProvider: screens are \(screensAreAsleep ? "asleep" : "awake").")
             }
         }
         tokens.append(token)
