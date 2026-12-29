@@ -387,7 +387,8 @@ final class PhotoManager: PhotoManaging {
         let screenDescription = screenNumber.map { "display ID \($0)" } ?? "unknown display"
         guard let wallpaperURL = wallpaperFileURL(forScreenIdentifier: screenIdentifier,
                                                    assetLocalIdentifier: assetLocalIdentifier) else {
-            debugLog("PhotoManager: could not create a wallpaper filename for \(screenDescription) because the Photos identifier was empty.")
+            debugLog("PhotoManager: could not create a wallpaper filename for \(screenDescription) because the Photos identifier was empty.",
+                     failure: .wallpaperFilename)
             return false
         }
 
@@ -395,7 +396,8 @@ final class PhotoManager: PhotoManaging {
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let jpegData = NSBitmapImageRep(cgImage: cgImage)
                 .representation(using: .jpeg, properties: [.compressionFactor: 0.9]) else {
-            debugLog("PhotoManager: failed to convert image into JPEG data for \(screenDescription).")
+            debugLog("PhotoManager: failed to convert image into JPEG data for \(screenDescription).",
+                     failure: .imageEncoding)
             return false
         }
 
@@ -413,7 +415,8 @@ final class PhotoManager: PhotoManaging {
             if !screenProvider.screens.contains(where: { wallpaperManager.desktopImageURL(for: $0) == wallpaperURL }) {
                 try? FileManager.default.removeItem(at: wallpaperURL)
             }
-            debugLog("PhotoManager: failed to set the wallpaper on \(screenDescription): \(error).")
+            debugLog("PhotoManager: failed to set the wallpaper on \(screenDescription): \(error).",
+                     failure: .wallpaperUpdate, error: error)
             return false
         }
     }
@@ -515,7 +518,8 @@ final class PhotoManager: PhotoManaging {
             try FileManager.default.removeItem(at: url)
             debugLog("PhotoManager: removed stale wallpaper cache file at \(url.path).")
         } catch {
-            debugLog("PhotoManager: failed to remove stale wallpaper cache file at \(url.path): \(error).")
+            debugLog("PhotoManager: failed to remove stale wallpaper cache file at \(url.path): \(error).",
+                     failure: .cacheCleanup, error: error)
         }
     }
 

@@ -91,6 +91,7 @@ fi
 
 print_log_tail "Recent history log:" "wallpaper-history.log" 20
 print_log_tail "Recent runtime log:" "runtime.log" 40
+print_log_tail "Recent error log:" "errors.log" 20
 
 echo
 echo "Photos permission:"

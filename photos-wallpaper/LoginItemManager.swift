@@ -92,6 +92,7 @@ final class LoginItemManager: ObservableObject {
                 try disable()
             }
         } catch {
+            debugLog("LoginItemManager: could not update Start at Login.", failure: .loginItem, error: error)
             promptPresenter.showLoginItemError(error)
         }
         refreshStatus()

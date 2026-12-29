@@ -72,7 +72,15 @@ Diagnostics entries may include:
 - success or failure messages from wallpaper updates
 - app errors useful for troubleshooting
 
-The diagnostics log is kept locally. It is not sent anywhere by the app.
+The runtime log starts fresh each time Photos Wallpaper launches. It stays on your Mac.
+
+## Error Log
+
+Photos Wallpaper keeps a separate local error log across launches. To view it, open Logs and hold down the Option key to reveal Show Error Log.
+
+The log records errors, unexpected exits and crash summaries supplied by macOS. Entries include the time, app and macOS versions, and may include numeric error codes, signals and exception codes. The app uses a small marker file to detect when the previous session ended unexpectedly, including after a force quit or power loss.
+
+The error log is limited to 1 MB. The oldest entries are removed first. It contains no photos, photo identifiers, filenames or file paths. Photos Wallpaper does not send these logs anywhere.
 
 ## Temporary Wallpaper Files
 

@@ -75,7 +75,8 @@ final class UserNotificationWallpaperCycleNotifier: NSObject, WallpaperCycleNoti
             return
         }
 
-        debugLog("UserNotificationWallpaperCycleNotifier: failed to open Photos privacy settings.")
+        debugLog("UserNotificationWallpaperCycleNotifier: failed to open Photos privacy settings.",
+                 failure: .privacySettings)
     }
 
     private func queueNotification(identifier: String, title: String, body: String) {
@@ -101,7 +102,8 @@ final class UserNotificationWallpaperCycleNotifier: NSObject, WallpaperCycleNoti
                 try await center.add(request)
                 debugLog("UserNotificationWallpaperCycleNotifier: queued notification \(identifier).")
             } catch {
-                debugLog("UserNotificationWallpaperCycleNotifier: failed to queue notification \(identifier): \(error).")
+                debugLog("UserNotificationWallpaperCycleNotifier: failed to queue notification \(identifier): \(error).",
+                         failure: .notification, error: error)
             }
         }
     }
@@ -638,6 +640,7 @@ enum WallpaperPhotoSelector {
     private var imageRequests: [PhotoImageRequest] = []
     private var imageDeadline: CancellableTimer?
     private let imageDeadlineScheduler: TimerScheduling
+    private let reportFailure: (AppFailure) -> Void
     private let now: () -> Date
     private var cycleSucceeded = false
     private var hasLoadedInitialFrequency = false
@@ -740,8 +743,10 @@ enum WallpaperPhotoSelector {
          preflightsPhotoAccessWhenScheduling: Bool = true,
          startsScheduleAutomatically: Bool = true,
          imageDeadlineScheduler: TimerScheduling? = nil,
+         reportFailure: @escaping (AppFailure) -> Void = { debugLog($0.rawValue, failure: $0) },
          now: @escaping () -> Date = Date.init) {
         self.imageDeadlineScheduler = imageDeadlineScheduler ?? FoundationTimerScheduler()
+        self.reportFailure = reportFailure
         self.now = now
         self.photoManager = photoManager
         self.defaults = defaults
@@ -888,7 +893,8 @@ enum WallpaperPhotoSelector {
 
     private func runInitialLoginCycleIfNeeded() {
         guard let currentLoginSessionIdentifier = loginSessionIdentifierProvider.currentLoginSessionIdentifier else {
-            debugLog("WallpaperCycleController: not running login wallpaper cycle after app launch because the login session could not be identified.")
+            debugLog("WallpaperCycleController: not running login wallpaper cycle after app launch because the login session could not be identified.",
+                     failure: .loginSession)
             return
         }
         guard startAtLoginStatusProvider.isStartAtLoginEnabled else {
@@ -944,7 +950,8 @@ enum WallpaperPhotoSelector {
 
     private func markCurrentLoginSessionHandled() {
         guard let currentLoginSessionIdentifier = loginSessionIdentifierProvider.currentLoginSessionIdentifier else {
-            debugLog("WallpaperCycleController: could not remember the current login session for the login wallpaper schedule.")
+            debugLog("WallpaperCycleController: could not remember the current login session for the login wallpaper schedule.",
+                     failure: .loginSession)
             return
         }
         storeHandledLoginSessionIdentifier(currentLoginSessionIdentifier)
@@ -1102,6 +1109,7 @@ enum WallpaperPhotoSelector {
         imageDeadline = imageDeadlineScheduler.scheduledTimer(interval: 60, repeats: false) { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.cycleID == generation, self.isCycleInProgress else { return }
+                self.reportFailure(.cycleTimeout)
                 if trigger == .manual && !self.cycleSucceeded { self.notifier.notifyWallpaperChangeFailed() }
                 self.cancelCycle()
             }
@@ -1175,8 +1183,11 @@ enum WallpaperPhotoSelector {
                           self.activeUserSessionProvider.appOwnsActiveConsoleSession,
                           !self.screenSleepStateProvider.screensAreAsleep else { return }
                 }
-                guard let image,
-                      self.photoManager.setImageAsWallpaper(image, from: asset, for: currentScreen) else { return }
+                guard let image else {
+                    self.reportFailure(.imageRequest)
+                    return
+                }
+                guard self.photoManager.setImageAsWallpaper(image, from: asset, for: currentScreen) else { return }
                 let appliedAt = self.now()
                 self.cycleSucceeded = true
                 self.clearDeferredScheduledCycleAfterManualChangeIfNeeded(trigger: trigger)

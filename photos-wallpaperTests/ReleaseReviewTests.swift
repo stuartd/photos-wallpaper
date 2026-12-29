@@ -77,12 +77,23 @@ extension PhotosWallpaperTests {
         await Task.yield()
         #expect(fixture.photos.cancelledImageRequestCount == 1)
         #expect(fixture.notifier.changeFailedCount == 1)
+        #expect(fixture.failures == [.cycleTimeout])
         controller.triggerNow()
         await Task.yield()
         fixture.photos.completeFirstImageRequest()
         #expect(fixture.photos.wallpaperAssignments.isEmpty)
         fixture.photos.completeFirstImageRequest()
         #expect(fixture.photos.wallpaperAssignments.count == 1)
+        #expect(fixture.failures == [.cycleTimeout])
+    }
+
+    @Test func missingWallpaperImageReportsFailureForActiveRequestOnly() async throws {
+        let fixture = try ReviewCycleFixture()
+        let controller = fixture.controller()
+        controller.triggerNow()
+        #expect(await waitForCondition { fixture.photos.requestedAssets.count == 1 })
+        fixture.photos.completeFirstImageRequest(image: nil)
+        #expect(fixture.failures == [.imageRequest])
     }
 
     @Test func automaticCompletionRechecksSessionSleepAndDisplay() async throws {
@@ -99,6 +110,7 @@ extension PhotosWallpaperTests {
             }
             fixture.photos.completePendingImageRequests()
             #expect(fixture.photos.wallpaperAssignments.isEmpty)
+            #expect(fixture.failures.isEmpty)
         }
     }
 
@@ -392,6 +404,7 @@ private final class ReviewCycleFixture {
     let sleep = FakeScreenSleepStateProvider()
     let notifier = FakeWallpaperCycleNotifier()
     let history = FakeWallpaperHistoryLogger()
+    var failures: [AppFailure] = []
     let screens: FakeScreenProvider
     var date = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -404,6 +417,7 @@ private final class ReviewCycleFixture {
             screenSleepStateProvider: sleep, activeUserSessionProvider: session,
             loginSessionIdentifierProvider: FakeLoginSessionIdentifierProvider(identifier: 42),
             startAtLoginStatusProvider: FakeStartAtLoginStatusProvider(isStartAtLoginEnabled: true),
-            imageDeadlineScheduler: deadlines, now: { [self] in date })
+            imageDeadlineScheduler: deadlines, reportFailure: { [self] in failures.append($0) },
+            now: { [self] in date })
     }
 }

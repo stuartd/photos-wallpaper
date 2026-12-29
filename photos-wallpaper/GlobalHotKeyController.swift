@@ -54,7 +54,8 @@ final class GlobalHotKeyController {
             }
         } else if hotKeyRef == nil {
             if !updateShortcut(shortcut) {
-                debugLog("GlobalHotKeyController: could not restore shortcut after menu tracking: \(lastError?.message ?? "Unknown error")")
+                debugLog("GlobalHotKeyController: could not restore shortcut after menu tracking: \(lastError?.message ?? "Unknown error")",
+                         failure: .shortcut)
             }
         }
     }

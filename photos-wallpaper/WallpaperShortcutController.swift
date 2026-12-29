@@ -58,7 +58,7 @@ final class WallpaperShortcutController: ObservableObject {
             }
         }
         if let error = hotKeyController?.lastError {
-            debugLog("WallpaperShortcutController: \(error.message)")
+            debugLog("WallpaperShortcutController: \(error.message)", failure: .shortcut)
         }
     }
 

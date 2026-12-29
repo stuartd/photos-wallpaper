@@ -43,7 +43,8 @@ nonisolated struct PhotoUtilityCache {
             try data.write(to: url, options: .atomic)
         } catch {
             // Classification remains useful in memory even if local persistence is unavailable.
-            Task { @MainActor in debugLog("Photo utility cache could not be saved: \(error.localizedDescription)") }
+            debugLog("Photo utility cache could not be saved: \(error.localizedDescription)",
+                     failure: .classificationCache, error: error)
         }
     }
 

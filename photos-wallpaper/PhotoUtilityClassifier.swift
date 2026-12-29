@@ -76,6 +76,9 @@ actor PhotoUtilityClassifier: WallpaperCandidateProviding {
             cache?.record(observation.isUtility, for: candidate)
             return observation.isUtility
         } catch {
+            if !Task.isCancelled, !(error is CancellationError) {
+                debugLog("PhotoUtilityClassifier: Vision classification failed.", failure: .classification, error: error)
+            }
             return nil
         }
     }
