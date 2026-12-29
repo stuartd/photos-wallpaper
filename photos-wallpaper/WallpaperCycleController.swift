@@ -640,7 +640,7 @@ enum WallpaperPhotoSelector {
     private var imageRequests: [PhotoImageRequest] = []
     private var imageDeadline: CancellableTimer?
     private let imageDeadlineScheduler: TimerScheduling
-    private let reportFailure: (AppFailure) -> Void
+    private let reportFailure: (AppFailure, Error?) -> Void
     private let now: () -> Date
     private var cycleSucceeded = false
     private var hasLoadedInitialFrequency = false
@@ -743,7 +743,9 @@ enum WallpaperPhotoSelector {
          preflightsPhotoAccessWhenScheduling: Bool = true,
          startsScheduleAutomatically: Bool = true,
          imageDeadlineScheduler: TimerScheduling? = nil,
-         reportFailure: @escaping (AppFailure) -> Void = { debugLog($0.rawValue, failure: $0) },
+         reportFailure: @escaping (AppFailure, Error?) -> Void = { failure, error in
+             debugLog(failure.rawValue, failure: failure, error: error)
+         },
          now: @escaping () -> Date = Date.init) {
         self.imageDeadlineScheduler = imageDeadlineScheduler ?? FoundationTimerScheduler()
         self.reportFailure = reportFailure
@@ -1109,7 +1111,7 @@ enum WallpaperPhotoSelector {
         imageDeadline = imageDeadlineScheduler.scheduledTimer(interval: 60, repeats: false) { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.cycleID == generation, self.isCycleInProgress else { return }
-                self.reportFailure(.cycleTimeout)
+                self.reportFailure(.cycleTimeout, nil)
                 if trigger == .manual && !self.cycleSucceeded { self.notifier.notifyWallpaperChangeFailed() }
                 self.cancelCycle()
             }
@@ -1171,7 +1173,7 @@ enum WallpaperPhotoSelector {
             let (screen, asset) = pair
             let displayID = screen.wallpaperDisplayIdentifier
             let screenName = "Screen \(index + 1)"
-            let request = photoManager.requestImage(for: asset, targetSize: screenSizes[index]) { [weak self] image in
+            let request = photoManager.requestImage(for: asset, targetSize: screenSizes[index]) { [weak self] result in
                 guard let self, self.cycleID == generation,
                       self.outstandingImages.remove(index) != nil else { return }
                 defer { self.completeImageRequest(trigger: trigger) }
@@ -1183,8 +1185,14 @@ enum WallpaperPhotoSelector {
                           self.activeUserSessionProvider.appOwnsActiveConsoleSession,
                           !self.screenSleepStateProvider.screensAreAsleep else { return }
                 }
-                guard let image else {
-                    self.reportFailure(.imageRequest)
+                let image: NSImage
+                switch result {
+                case .image(let requestedImage):
+                    image = requestedImage
+                case .failure(let error):
+                    self.reportFailure(.imageRequest, error)
+                    return
+                case .cancelled:
                     return
                 }
                 guard self.photoManager.setImageAsWallpaper(image, from: asset, for: currentScreen) else { return }

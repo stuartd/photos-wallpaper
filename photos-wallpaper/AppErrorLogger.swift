@@ -29,10 +29,12 @@ nonisolated enum AppFailure: String, Sendable {
     case supportPage = "Could not open the support page."
 }
 
-nonisolated struct LogVersions: Sendable {
+nonisolated struct LogVersions: Codable, Sendable {
     let app: String
     let build: String
     let system: String
+
+    static let unknown = Self(app: "?", build: "?", system: "?")
 
     static let current: Self = {
         let os = ProcessInfo.processInfo.operatingSystemVersion
@@ -45,14 +47,14 @@ nonisolated struct LogVersions: Sendable {
 /// MetricKit can deliver reports for an earlier build. Keep its versions and
 /// numeric crash details, never the raw payload, call stack or exception text.
 nonisolated struct CrashSummary: Sendable {
-    let timestamp: Date
+    let reportPeriodEnd: Date
     let versions: LogVersions
     let signal: Int?
     let exceptionType: Int?
     let exceptionCode: UInt64?
 
     var description: String {
-        var fields = ["Crash reported by macOS"]
+        var fields = ["Crash reported by macOS", "report period ended \(reportPeriodEnd.ISO8601Format())"]
         if let signal { fields.append("signal \(signal)") }
         if let exceptionType { fields.append("exception \(exceptionType)") }
         if let exceptionCode { fields.append("code 0x\(String(exceptionCode, radix: 16))") }
@@ -92,11 +94,19 @@ nonisolated final class AppErrorLogger: NSObject, MXMetricManagerSubscriber, @un
         queue.sync {
             do {
                 try file.ensureLogFileExists()
+                let previousVersions: LogVersions?
                 if FileManager.default.fileExists(atPath: markerURL.path) {
-                    // This is the time of detection. Force Quit and power loss can also leave a marker.
-                    try append("Detected an unexpected exit of the previous session.", at: now, versions: versions)
+                    // Earlier builds wrote an empty marker, so their version is unknown.
+                    previousVersions = (try? JSONDecoder().decode(LogVersions.self, from: Data(contentsOf: markerURL)))
+                        ?? .unknown
+                } else {
+                    previousVersions = nil
                 }
-                try Data().write(to: markerURL, options: .atomic)
+                try JSONEncoder().encode(versions).write(to: markerURL, options: .atomic)
+                if let previousVersions {
+                    // This is the time of detection. Force Quit and power loss can also leave a marker.
+                    try append("Detected an unexpected exit of the previous session.", at: now, versions: previousVersions)
+                }
             } catch {
                 debugLog("AppErrorLogger: could not start error logging: \(error).")
             }
@@ -126,15 +136,15 @@ nonisolated final class AppErrorLogger: NSObject, MXMetricManagerSubscriber, @un
                 let metadata = crash.metaData
                 let versions = LogVersions(app: crash.applicationVersion, build: metadata.applicationBuildVersion,
                                            system: metadata.osVersion)
-                record(CrashSummary(timestamp: payload.timeStampEnd, versions: versions,
+                record(CrashSummary(reportPeriodEnd: payload.timeStampEnd, versions: versions,
                                     signal: crash.signal?.intValue, exceptionType: crash.exceptionType?.intValue,
                                     exceptionCode: crash.exceptionCode?.uint64Value))
             }
         }
     }
 
-    func record(_ crash: CrashSummary) {
-        enqueue(crash.description, at: crash.timestamp, versions: crash.versions)
+    func record(_ crash: CrashSummary, receivedAt: Date = Date()) {
+        enqueue(crash.description, at: receivedAt, versions: crash.versions)
     }
 
     private func enqueue(_ message: String, at timestamp: Date, versions: LogVersions) {

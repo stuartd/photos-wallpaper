@@ -87,13 +87,28 @@ extension PhotosWallpaperTests {
         #expect(fixture.failures == [.cycleTimeout])
     }
 
-    @Test func missingWallpaperImageReportsFailureForActiveRequestOnly() async throws {
+    @Test(arguments: [nil, 1234] as [Int?])
+    func missingWallpaperImageReportsAvailableErrorCode(code: Int?) async throws {
         let fixture = try ReviewCycleFixture()
         let controller = fixture.controller()
         controller.triggerNow()
         #expect(await waitForCondition { fixture.photos.requestedAssets.count == 1 })
-        fixture.photos.completeFirstImageRequest(image: nil)
+        let error = code.map { NSError(domain: "Photos test error", code: $0) }
+        fixture.photos.completeFirstImageRequest(.failure(error))
         #expect(fixture.failures == [.imageRequest])
+        #expect(fixture.failureCodes == [code])
+    }
+
+    @Test func cancelledWallpaperImageRequestSettlesWithoutLoggingAnError() async throws {
+        let fixture = try ReviewCycleFixture()
+        let controller = fixture.controller()
+        controller.triggerNow()
+        #expect(await waitForCondition { fixture.photos.requestedAssets.count == 1 })
+        let deadline = try #require(fixture.deadlines.createdTimers.last)
+        fixture.photos.completeFirstImageRequest(.cancelled)
+        #expect(fixture.failures.isEmpty)
+        #expect(fixture.photos.wallpaperAssignments.isEmpty)
+        #expect(deadline.invalidateCallCount == 1)
     }
 
     @Test func automaticCompletionRechecksSessionSleepAndDisplay() async throws {
@@ -160,7 +175,7 @@ extension PhotosWallpaperTests {
         let controller = fixture.controller()
         controller.triggerNow()
         await Task.yield()
-        fixture.photos.completeFirstImageRequest(image: nil)
+        fixture.photos.completeFirstImageRequest(.failure(nil))
         #expect(fixture.notifier.changeFailedCount == 1)
         controller.triggerNow()
         await Task.yield()
@@ -405,6 +420,7 @@ private final class ReviewCycleFixture {
     let notifier = FakeWallpaperCycleNotifier()
     let history = FakeWallpaperHistoryLogger()
     var failures: [AppFailure] = []
+    var failureCodes: [Int?] = []
     let screens: FakeScreenProvider
     var date = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -417,7 +433,10 @@ private final class ReviewCycleFixture {
             screenSleepStateProvider: sleep, activeUserSessionProvider: session,
             loginSessionIdentifierProvider: FakeLoginSessionIdentifierProvider(identifier: 42),
             startAtLoginStatusProvider: FakeStartAtLoginStatusProvider(isStartAtLoginEnabled: true),
-            imageDeadlineScheduler: deadlines, reportFailure: { [self] in failures.append($0) },
+            imageDeadlineScheduler: deadlines, reportFailure: { [self] failure, error in
+                failures.append(failure)
+                failureCodes.append(error.map { ($0 as NSError).code })
+            },
             now: { [self] in date })
     }
 }
