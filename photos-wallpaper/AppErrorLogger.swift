@@ -65,6 +65,8 @@ nonisolated struct CrashSummary: Sendable {
 nonisolated final class AppErrorLogger: NSObject, MXMetricManagerSubscriber, @unchecked Sendable {
     static let shared = AppErrorLogger(directory: AppLogStorage.directoryURL(fileManager: .default))
     static let maxSizeBytes: UInt64 = 1024 * 1024
+    private static let retainedErrorCount = 10
+    private static let headerPrefix = "Error log file "
     private let logURL: URL
     private let markerURL: URL
     private let file: BoundedLogFile
@@ -76,7 +78,8 @@ nonisolated final class AppErrorLogger: NSObject, MXMetricManagerSubscriber, @un
         self.versions = versions
         logURL = directory.appendingPathComponent("errors.log")
         markerURL = directory.appendingPathComponent("session-running")
-        file = BoundedLogFile(logURL: logURL, maxSizeBytes: Self.maxSizeBytes)
+        file = BoundedLogFile(logURL: logURL, maxSizeBytes: Self.maxSizeBytes,
+                              retainedLineCount: Self.retainedErrorCount, headerPrefix: Self.headerPrefix)
     }
 
     /// Only the instance holding the app lock starts a session. The shared logger
@@ -93,7 +96,7 @@ nonisolated final class AppErrorLogger: NSObject, MXMetricManagerSubscriber, @un
     func beginSession(now: Date = Date()) {
         queue.sync {
             do {
-                try file.ensureLogFileExists(initialContents: Self.creationLine(at: now))
+                try file.ensureLogFileExists(initialContents: Self.fileHeader(at: now))
                 let previousVersions: LogVersions?
                 if FileManager.default.fileExists(atPath: markerURL.path) {
                     // Earlier builds wrote an empty marker, so their version is unknown.
@@ -156,15 +159,17 @@ nonisolated final class AppErrorLogger: NSObject, MXMetricManagerSubscriber, @un
 
     private func append(_ message: String, at timestamp: Date, versions: LogVersions) throws {
         try file.append("[\(timestamp.ISO8601Format())] [\(versions.app) (\(versions.build)), macOS \(versions.system)] \(message)\n",
-                        initialContents: Self.creationLine(at: Date()))
+                        initialContents: Self.fileHeader(at: Date()),
+                        rolloverHeader: Self.fileHeader(at: Date(), truncated: true))
     }
 
-    private static func creationLine(at timestamp: Date) -> String {
+    private static func fileHeader(at timestamp: Date, truncated: Bool = false) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_GB")
         formatter.timeZone = .current
-        formatter.dateFormat = "'Error log file created at' HH:mm:ss z 'on the' d MMMM yyyy"
-        return formatter.string(from: timestamp) + "\n"
+        formatter.dateFormat = "HH:mm:ss z 'on the' d MMMM yyyy"
+        let action = truncated ? "truncated" : "created"
+        return "\(headerPrefix)\(action) at \(formatter.string(from: timestamp))\n"
     }
 
     @MainActor

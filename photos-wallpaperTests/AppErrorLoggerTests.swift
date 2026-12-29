@@ -124,34 +124,46 @@ extension PhotosWallpaperTests {
         let directory = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("bounded.log")
-        let file = BoundedLogFile(logURL: url, maxSizeBytes: 10)
-        try file.append("🥝\n")
-        try file.append("pear\n")
-        try file.append("lime\n")
-        #expect(try String(contentsOf: url, encoding: .utf8) == "pear\nlime\n")
-        try file.append("🍏🍏\n")
-        try file.append("oversized entry\n")
-        #expect(try String(contentsOf: url, encoding: .utf8) == "🍏🍏\n")
+        let file = BoundedLogFile(logURL: url, maxSizeBytes: 17, retainedLineCount: 2, headerPrefix: "Log ")
+        try file.append("🥝\n", initialContents: "Log new\n")
+        try file.append("pear\n", rolloverHeader: "Log cut\n")
         try file.append("1\n")
-        #expect(try String(contentsOf: url, encoding: .utf8) == "1\n")
+        try file.append("🍏\n", rolloverHeader: "Log cut 2\n")
+        try file.append("oversized entry\n", rolloverHeader: "Log cut 3\n")
+        #expect(try String(contentsOf: url, encoding: .utf8) == "Log cut 2\n1\n🍏\n")
     }
 
-    @Test func errorLogRotatesAtOneMegabyte() async throws {
+    @Test(arguments: [nil, "created", "truncated"] as [String?])
+    func errorLogRotatesAtOneMegabyteWithFreshHeaderAndTenEntries(previousHeaderAction: String?) async throws {
         let directory = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let logger = AppErrorLogger(directory: directory)
-        logger.beginSession()
+        let oldDate = Date(timeIntervalSince1970: 946_684_800)
+        logger.beginSession(now: oldDate)
         let url = directory.appendingPathComponent("errors.log")
-        let line = String(repeating: "x", count: 255) + "\n"
-        let fullLog = "first\n" + String(repeating: line, count: 4095) + String(repeating: "y", count: 249) + "\n"
+        let originalHeader = await logger.readDisplayText()
+        let priorEntries = (1...12).map { "Previous error \($0)" }
+        let tail = priorEntries.joined(separator: "\n") + "\n"
+        let header = previousHeaderAction.map { originalHeader.replacingOccurrences(of: "created", with: $0) } ?? ""
+        let padding = String(repeating: "x", count: Int(AppErrorLogger.maxSizeBytes) - header.utf8.count - tail.utf8.count - 1)
+        let fullLog = header + padding + "\n" + tail
         try fullLog.write(to: url, atomically: true, encoding: .utf8)
-        logger.record(.cycleTimeout)
+        let beforeRollover = Date()
+        logger.record(.cycleTimeout, timestamp: oldDate)
+
         let text = await logger.readDisplayText()
-        #expect(text.utf8.count <= 1024 * 1024)
-        #expect(text.hasSuffix(AppFailure.cycleTimeout.rawValue + "\n"))
-        #expect(text.utf8.count > 900 * 1024)
-        #expect(text.hasPrefix(line))
-        #expect(text.contains("yyy\n"))
+        let entries = text.split(separator: "\n")
+        try #require(entries.count == 12)
+        #expect(entries[0].hasPrefix("Error log file truncated at "))
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_GB")
+        formatter.timeZone = .current
+        formatter.dateFormat = "d MMMM yyyy"
+        let rolloverDates = [beforeRollover, Date()].map { formatter.string(from: $0) }
+        #expect(rolloverDates.contains { entries[0].hasSuffix($0) })
+        #expect(entries.dropFirst().dropLast().map(String.init) == Array(priorEntries.suffix(10)))
+        #expect(entries[11].hasSuffix(AppFailure.cycleTimeout.rawValue))
+        #expect(text.utf8.count <= AppErrorLogger.maxSizeBytes)
     }
 
     @Test func appKitErrorCommandIsOptionAlternateOfRuntimeCommand() throws {

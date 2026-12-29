@@ -95,26 +95,30 @@ nonisolated final class BoundedLogFile {
     private let logURL: URL
     private let fileManager: FileManager
     private let maxSizeBytes: UInt64
-    private let retainedLineCount: Int?
+    private let retainedLineCount: Int
+    private let headerPrefix: String?
 
-    init(logURL: URL, fileManager: FileManager = .default, maxSizeBytes: UInt64, retainedLineCount: Int? = nil) {
+    init(logURL: URL, fileManager: FileManager = .default, maxSizeBytes: UInt64,
+         retainedLineCount: Int, headerPrefix: String? = nil) {
         self.logURL = logURL
         self.fileManager = fileManager
         self.maxSizeBytes = maxSizeBytes
-        self.retainedLineCount = retainedLineCount
+        self.retainedLineCount = max(0, retainedLineCount)
+        self.headerPrefix = headerPrefix
     }
 
-    func append(_ text: String, initialContents: @autoclosure () -> String = "") throws {
+    func append(_ text: String, initialContents: @autoclosure () -> String = "",
+                rolloverHeader: @autoclosure () -> String = "") throws {
         try ensureLogFileExists(initialContents: initialContents())
         guard !text.isEmpty else { return }
 
         let data = Data(text.utf8)
         if try currentLogSize() + UInt64(data.count) > maxSizeBytes {
-            guard let retainedLineCount else {
-                try rotateAndAppend(data)
+            if let headerPrefix {
+                try rotateAndAppend(data, headerPrefix: headerPrefix, header: rolloverHeader())
                 return
             }
-            let retainedText = try retainedTailText(lineCount: retainedLineCount)
+            let retainedText = try logLines().suffix(retainedLineCount).map { "\($0)\n" }.joined()
             try retainedText.write(to: logURL, atomically: true, encoding: .utf8)
         }
         let handle = try FileHandle(forWritingTo: logURL)
@@ -123,15 +127,29 @@ nonisolated final class BoundedLogFile {
         try handle.write(contentsOf: data)
     }
 
-    private func rotateAndAppend(_ data: Data) throws {
-        guard data.count <= maxSizeBytes else { return }
-        // Free a batch of old entries to avoid rewriting 1 MB on every subsequent error.
-        let available = maxSizeBytes - max(UInt64(data.count), maxSizeBytes / 16)
-        // One extra byte preserves the first complete line when it fits exactly.
-        let tail = try Data(contentsOf: logURL).suffix(Int(available) + 1)
-        var trimmed = Data(tail.drop(while: { $0 != 0x0A }).dropFirst())
-        trimmed.append(data)
-        try trimmed.write(to: logURL, options: .atomic)
+    private func rotateAndAppend(_ data: Data, headerPrefix: String, header: String) throws {
+        var lines = try logLines()[...]
+        if let first = lines.first, first.hasPrefix(headerPrefix) {
+            lines.removeFirst()
+        }
+
+        var rolled = Data(header.utf8)
+        let requiredBytes = UInt64(rolled.count) + UInt64(data.count)
+        guard requiredBytes <= maxSizeBytes else { return }
+        var remainingBytes = maxSizeBytes - requiredBytes
+        var retained: [Substring] = []
+        for line in lines.suffix(retainedLineCount).reversed() {
+            let lineBytes = UInt64(line.utf8.count) + 1
+            guard lineBytes <= remainingBytes else { break }
+            retained.append(line)
+            remainingBytes -= lineBytes
+        }
+        for line in retained.reversed() {
+            rolled.append(contentsOf: line.utf8)
+            rolled.append(0x0A)
+        }
+        rolled.append(data)
+        try rolled.write(to: logURL, options: .atomic)
     }
 
     func ensureLogFileExists(initialContents: @autoclosure () -> String = "") throws {
@@ -148,16 +166,13 @@ nonisolated final class BoundedLogFile {
         try "".write(to: logURL, atomically: true, encoding: .utf8)
     }
 
-    private func retainedTailText(lineCount: Int) throws -> String {
-        guard lineCount > 0 else { return "" }
+    private func logLines() throws -> [Substring] {
         let text = try String(contentsOf: logURL, encoding: .utf8)
         var lines = text.split(separator: "\n", omittingEmptySubsequences: false)
         if lines.last == "" {
             lines.removeLast()
         }
-        let retainedLines = lines.suffix(lineCount)
-        guard !retainedLines.isEmpty else { return "" }
-        return retainedLines.joined(separator: "\n") + "\n"
+        return lines
     }
 
     private func currentLogSize() throws -> UInt64 {
