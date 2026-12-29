@@ -93,7 +93,7 @@ nonisolated final class AppErrorLogger: NSObject, MXMetricManagerSubscriber, @un
     func beginSession(now: Date = Date()) {
         queue.sync {
             do {
-                try file.ensureLogFileExists()
+                try file.ensureLogFileExists(initialContents: Self.creationLine(at: now))
                 let previousVersions: LogVersions?
                 if FileManager.default.fileExists(atPath: markerURL.path) {
                     // Earlier builds wrote an empty marker, so their version is unknown.
@@ -155,7 +155,16 @@ nonisolated final class AppErrorLogger: NSObject, MXMetricManagerSubscriber, @un
     }
 
     private func append(_ message: String, at timestamp: Date, versions: LogVersions) throws {
-        try file.append("[\(timestamp.ISO8601Format())] [\(versions.app) (\(versions.build)), macOS \(versions.system)] \(message)\n")
+        try file.append("[\(timestamp.ISO8601Format())] [\(versions.app) (\(versions.build)), macOS \(versions.system)] \(message)\n",
+                        initialContents: Self.creationLine(at: Date()))
+    }
+
+    private static func creationLine(at timestamp: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_GB")
+        formatter.timeZone = .current
+        formatter.dateFormat = "'Error log file created at' HH:mm:ss z 'on the' d MMMM yyyy"
+        return formatter.string(from: timestamp) + "\n"
     }
 
     @MainActor

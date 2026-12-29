@@ -104,8 +104,8 @@ nonisolated final class BoundedLogFile {
         self.retainedLineCount = retainedLineCount
     }
 
-    func append(_ text: String) throws {
-        try ensureLogFileExists()
+    func append(_ text: String, initialContents: @autoclosure () -> String = "") throws {
+        try ensureLogFileExists(initialContents: initialContents())
         guard !text.isEmpty else { return }
 
         let data = Data(text.utf8)
@@ -134,11 +134,11 @@ nonisolated final class BoundedLogFile {
         try trimmed.write(to: logURL, options: .atomic)
     }
 
-    func ensureLogFileExists() throws {
+    func ensureLogFileExists(initialContents: @autoclosure () -> String = "") throws {
         let directoryURL = logURL.deletingLastPathComponent()
         try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         if !fileManager.fileExists(atPath: logURL.path) {
-            try "".write(to: logURL, atomically: true, encoding: .utf8)
+            try initialContents().write(to: logURL, atomically: true, encoding: .utf8)
         }
     }
 

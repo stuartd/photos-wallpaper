@@ -5,6 +5,42 @@ import Testing
 @testable import photos_wallpaper
 
 extension PhotosWallpaperTests {
+    @Test func newErrorLogRecordsCreationTimeOnce() async throws {
+        let directory = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let createdAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let logger = AppErrorLogger(directory: directory)
+        logger.beginSession(now: createdAt)
+
+        let url = directory.appendingPathComponent("errors.log")
+        let initial = try String(contentsOf: url, encoding: .utf8)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_GB")
+        formatter.timeZone = .current
+        formatter.dateFormat = "HH:mm:ss z"
+        #expect(initial.hasPrefix("Error log file created at \(formatter.string(from: createdAt))"))
+        formatter.dateFormat = "d MMMM yyyy"
+        #expect(initial.hasSuffix(" on the \(formatter.string(from: createdAt))\n"))
+        #expect(initial.split(separator: "\n").count == 1)
+
+        logger.endSession()
+        let relaunched = AppErrorLogger(directory: directory)
+        relaunched.beginSession(now: createdAt.addingTimeInterval(86_400))
+        #expect(await relaunched.readDisplayText() == initial)
+    }
+
+    @Test func firstErrorCanCreateLogBeforeSessionStarts() async throws {
+        let directory = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let logger = AppErrorLogger(directory: directory)
+        logger.record(.imageRequest)
+
+        let entries = await logger.readDisplayText().split(separator: "\n")
+        try #require(entries.count == 2)
+        #expect(entries[0].hasPrefix("Error log file created at "))
+        #expect(entries[1].hasSuffix(AppFailure.imageRequest.rawValue))
+    }
+
     @Test func errorsSurviveCleanRelaunchWithoutPrivateDetails() async throws {
         let directory = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -24,7 +60,7 @@ extension PhotosWallpaperTests {
         let relaunched = AppErrorLogger(directory: directory)
         relaunched.beginSession()
         let text = await relaunched.readDisplayText()
-        #expect(text.split(separator: "\n").count == 1)
+        #expect(text.split(separator: "\n").count == 2)
         #expect(text.contains(timestamp.ISO8601Format()))
         #expect(text.contains(versions.app) && text.contains(versions.build) && text.contains(versions.system))
         #expect(text.contains(AppFailure.imageRequest.rawValue))
@@ -57,13 +93,14 @@ extension PhotosWallpaperTests {
         let next = AppErrorLogger(directory: directory)
         next.beginSession()
         let entries = await next.readDisplayText().split(separator: "\n")
-        try #require(entries.count == 2)
-        #expect(entries[0] == exit.trimmingCharacters(in: .newlines))
-        #expect(entries[1].hasPrefix("[\(received.ISO8601Format())]"))
-        #expect(entries[1].contains("report period ended \(crash.reportPeriodEnd.ISO8601Format())"))
-        #expect(entries[1].contains(crash.versions.app) && entries[1].contains(crash.versions.system))
-        #expect(entries[1].contains("signal 11") && entries[1].contains("exception 1"))
-        #expect(entries[1].contains("0xff"))
+        try #require(entries.count == 3)
+        #expect(entries.dropLast().elementsEqual(exit.split(separator: "\n")))
+        let recordedCrash = entries[2]
+        #expect(recordedCrash.hasPrefix("[\(received.ISO8601Format())]"))
+        #expect(recordedCrash.contains("report period ended \(crash.reportPeriodEnd.ISO8601Format())"))
+        #expect(recordedCrash.contains(crash.versions.app) && recordedCrash.contains(crash.versions.system))
+        #expect(recordedCrash.contains("signal 11") && recordedCrash.contains("exception 1"))
+        #expect(recordedCrash.contains("0xff"))
     }
 
     @Test(arguments: [Data(), Data("invalid marker".utf8)])
