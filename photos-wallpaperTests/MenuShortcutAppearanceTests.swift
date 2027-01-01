@@ -162,6 +162,40 @@ extension PhotosWallpaperTests {
         #expect(transitions == [true, false, true, false])
     }
 
+    @Test func logsSubmenuFollowsOptionWhileTheMenuIsOpen() {
+        let center = NotificationCenter()
+        let target = FakeMenuActionTarget()
+        let (menu, shortcutItem) = makeShortcutMenu(target: target)
+        let logs = menu.addItem(withTitle: DiagnosticLogMenu.title, action: nil, keyEquivalent: "")
+        logs.submenu = NSMenu()
+        let help = menu.addItem(withTitle: "Help for this test", action: nil, keyEquivalent: "")
+        var modifiers: NSEvent.ModifierFlags = []
+        let appearance = MenuShortcutAppearance(title: shortcutItem.title, shortcut: .defaultShortcut,
+                                                notificationCenter: center, modifierFlags: { modifiers })
+
+        appearance.prepare(menu)
+        #expect(logs.isHidden)
+        center.post(name: NSMenu.didBeginTrackingNotification, object: menu)
+        #expect(logs.isHidden)
+
+        modifiers = [.option, .shift]
+        appearance.refreshTrackingLogMenus()
+        #expect(!logs.isHidden)
+        #expect(!help.isHidden)
+
+        modifiers = []
+        appearance.refreshTrackingLogMenus()
+        #expect(logs.isHidden)
+        #expect(!help.isHidden)
+        center.post(name: NSMenu.didEndTrackingNotification, object: menu)
+
+        modifiers = .option
+        center.post(name: NSMenu.didBeginTrackingNotification, object: menu)
+        #expect(!logs.isHidden)
+        center.post(name: NSMenu.didEndTrackingNotification, object: menu)
+        #expect(logs.isHidden)
+    }
+
     @Test func trackingEventsConsumeOnlyShortcutAndIgnoreKeyRepeat() throws {
         let appearance = MenuShortcutAppearance(title: "Test shortcut action", shortcut: .defaultShortcut,
                                                 notificationCenter: NotificationCenter())

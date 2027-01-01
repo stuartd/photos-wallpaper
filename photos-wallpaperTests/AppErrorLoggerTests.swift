@@ -166,57 +166,23 @@ extension PhotosWallpaperTests {
         #expect(text.utf8.count <= AppErrorLogger.maxSizeBytes)
     }
 
-    @Test func appKitErrorCommandIsOptionAlternateOfRuntimeCommand() throws {
-        let menu = NSMenu()
-        let runtime = menu.addItem(withTitle: DiagnosticLogCommands.runtimeTitle, action: nil, keyEquivalent: "")
-        let errors = menu.addItem(withTitle: DiagnosticLogCommands.errorTitle, action: nil, keyEquivalent: "")
-        DiagnosticLogCommands.prepareAlternate(in: menu)
-        #expect(!runtime.isAlternate)
-        #expect(errors.isAlternate)
-        #expect(errors.keyEquivalentModifierMask == .option)
-    }
-
     @available(macOS 15, *)
-    @Test func swiftUIErrorCommandIsOptionAlternateAndOpensItsOwnLog() throws {
+    @Test func logsSubmenuOffersAllThreeLogActionsTogether() throws {
         _ = NSApplication.shared
         var opened: [String] = []
-        let menu = NSHostingMenu(rootView: DiagnosticLogCommands(
+        let root = NSHostingMenu(rootView: DiagnosticLogMenu(showHistory: { opened.append("history") },
             showRuntime: { opened.append("runtime") }, showErrors: { opened.append("errors") }))
-        menu.update()
-        let runtime = try #require(menu.item(withTitle: DiagnosticLogCommands.runtimeTitle))
-        let errors = try #require(menu.item(withTitle: DiagnosticLogCommands.errorTitle))
-        #expect(!runtime.isAlternate)
-        #expect(errors.isAlternate)
-        #expect(errors.keyEquivalentModifierMask == .option)
-        menu.performActionForItem(at: menu.index(of: runtime))
-        menu.performActionForItem(at: menu.index(of: errors))
-        #expect(opened == ["runtime", "errors"])
-    }
-
-    @available(macOS 15, *)
-    @Test func logSubmenuReservesWidthForBothModifierStates() throws {
-        _ = NSApplication.shared
-        let root = NSHostingMenu(rootView: Menu("Diagnostics") {
-            Button("Wallpaper changes") {}
-            DiagnosticLogCommands(showRuntime: {}, showErrors: {})
-        })
         root.update()
-        let submenu = try #require(root.items.first?.submenu)
+        let submenu = try #require(root.item(withTitle: DiagnosticLogMenu.title)?.submenu)
         submenu.update()
 
-        let appearance = MenuShortcutAppearance(title: "Unrelated shortcut", shortcut: .defaultShortcut,
-                                                notificationCenter: NotificationCenter())
-        appearance.prepare(root)
-
-        for alternateTitle in [DiagnosticLogCommands.runtimeTitle, DiagnosticLogCommands.errorTitle] {
-            let displayed = NSMenu()
-            displayed.items = try submenu.items.filter { $0.title != alternateTitle }.map { item in
-                let copy = try #require(item.copy() as? NSMenuItem)
-                copy.isAlternate = false
-                return copy
-            }
-            #expect(submenu.minimumWidth >= displayed.size.width)
+        #expect(submenu.items.map(\.title) == [DiagnosticLogMenu.historyTitle, DiagnosticLogMenu.runtimeTitle,
+                                              DiagnosticLogMenu.errorTitle])
+        for (index, item) in submenu.items.enumerated() {
+            #expect(!item.isAlternate)
+            #expect(!item.isHidden)
+            submenu.performActionForItem(at: index)
         }
-        #expect(root.minimumWidth == 0)
+        #expect(opened == ["history", "runtime", "errors"])
     }
 }

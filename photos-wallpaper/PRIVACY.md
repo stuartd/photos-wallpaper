@@ -47,7 +47,7 @@ To run schedules such as "When I log in" at the right time, Photos Wallpaper rea
 
 ## Wallpaper History
 
-When a wallpaper is applied, Photos Wallpaper writes a plain-text history entry for the current app session. You can view this from the app's Logs menu.
+When a wallpaper is applied, Photos Wallpaper writes a plain-text history entry for the current app session. To view the history and other logs, hold Option while the Photos Wallpaper menu is open to reveal the Logs submenu.
 
 History entries may include:
 
@@ -61,7 +61,7 @@ History entries are kept for the current app session and cleared when Photos Wal
 
 ## Runtime Diagnostics
 
-Photos Wallpaper also keeps a local diagnostics log to make troubleshooting possible. You can view this from the app's Logs menu.
+Photos Wallpaper also keeps a local diagnostics log to make troubleshooting possible.
 
 Diagnostics entries may include:
 
@@ -76,7 +76,7 @@ The runtime log starts fresh each time Photos Wallpaper launches. It stays on yo
 
 ## Error Log
 
-Photos Wallpaper keeps a separate local error log across launches. To view it, open Logs and hold down the Option key to reveal Show Error Log.
+Photos Wallpaper keeps a separate local error log across launches.
 
 The log records errors, unexpected exits and crash summaries supplied by macOS. Entries include the time, app and macOS versions, and may include numeric error codes, signals and exception codes. Crash summaries show when the app received the report and when the reporting period ended. The app uses a small marker file to detect when the previous session ended unexpectedly, including after a force quit or power loss.
 

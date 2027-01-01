@@ -84,44 +84,21 @@ final class FirstRunStartupController: ObservableObject {
     }
 }
 
-struct DiagnosticLogCommands: View {
+struct DiagnosticLogMenu: View {
+    static let title = "Logs"
+    static let historyTitle = "Show Wallpaper History"
     static let runtimeTitle = "Show Runtime Log"
     static let errorTitle = "Show Error Log"
+    let showHistory: () -> Void
     let showRuntime: () -> Void
     let showErrors: () -> Void
 
     var body: some View {
-        let runtime = Button(Self.runtimeTitle, action: showRuntime)
-        let errors = Button(Self.errorTitle, action: showErrors)
-        if #available(macOS 15, *) {
-            runtime.modifierKeyAlternate(.option) { errors }
-        } else {
-            runtime
-            errors
+        Menu(Self.title) {
+            Button(Self.historyTitle, action: showHistory)
+            Button(Self.runtimeTitle, action: showRuntime)
+            Button(Self.errorTitle, action: showErrors)
         }
-    }
-
-    static func prepare(in menu: NSMenu) {
-        if #unavailable(macOS 15) {
-            prepareAlternate(in: menu)
-        }
-        guard menu.item(withTitle: errorTitle)?.isAlternate == true else { return }
-
-        // The alternate's Option indicator needs space even before AppKit displays it.
-        let width = menu.size.width
-        if menu.minimumWidth < width {
-            menu.minimumWidth = width
-        }
-    }
-
-    // On macOS 14 SwiftUI builds both rows. Let AppKit swap them while Option
-    // is held, keeping SwiftUI's original actions and enabled state.
-    static func prepareAlternate(in menu: NSMenu) {
-        guard let index = menu.items.firstIndex(where: { $0.title == runtimeTitle }),
-              index + 1 < menu.numberOfItems, let alternate = menu.item(at: index + 1),
-              alternate.title == errorTitle else { return }
-        alternate.keyEquivalentModifierMask = .option
-        alternate.isAlternate = true
     }
 }
 
@@ -244,19 +221,15 @@ struct photos_wallpaperApp: App {
 
             Divider()
 
-            Menu("Logs") {
-                Button("Show Wallpaper History") {
-                    prepareForUserInitiatedSurface()
-                    historyLogger.openHistoryLog()
-                }
-
-                DiagnosticLogCommands {
-                    prepareForUserInitiatedSurface()
-                    runtimeLogger.openRuntimeLog()
-                } showErrors: {
-                    prepareForUserInitiatedSurface()
-                    AppErrorLogger.shared.openErrorLog()
-                }
+            DiagnosticLogMenu {
+                prepareForUserInitiatedSurface()
+                historyLogger.openHistoryLog()
+            } showRuntime: {
+                prepareForUserInitiatedSurface()
+                runtimeLogger.openRuntimeLog()
+            } showErrors: {
+                prepareForUserInitiatedSurface()
+                AppErrorLogger.shared.openErrorLog()
             }
             .disabled(isMenuInteractionDisabled)
 

@@ -8,6 +8,7 @@ final class MenuShortcutAppearance {
     private let title: String
     private var shortcut: GlobalShortcut
     private let action: () -> Void
+    private let modifierFlags: () -> NSEvent.ModifierFlags
     private weak var shortcutItem: NSMenuItem?
     private var trackingMenus: [NSMenu] = []
     private let notificationCenter: NotificationCenter
@@ -19,10 +20,12 @@ final class MenuShortcutAppearance {
     var menuTrackingChanged: (Bool) -> Void = { _ in }
 
     init(title: String, shortcut: GlobalShortcut, notificationCenter: NotificationCenter = .default,
+         modifierFlags: @escaping () -> NSEvent.ModifierFlags = { NSEvent.modifierFlags },
          activateShortcut: @escaping () -> Void = {}) {
         self.title = title
         self.shortcut = shortcut
         self.action = activateShortcut
+        self.modifierFlags = modifierFlags
         self.notificationCenter = notificationCenter
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, !self.trackingMenus.isEmpty,
@@ -42,16 +45,16 @@ final class MenuShortcutAppearance {
                     guard let self else { return }
                     if notification.name == NSMenu.didEndTrackingNotification {
                         self.trackingMenus.removeAll { $0 === menu }
+                        self.updateLogMenuVisibility(in: menu)
                         if self.trackingMenus.isEmpty { self.stopTrackingShortcut() }
                         return
                     }
-                    self.prepare(menu)
-                    if notification.name == NSMenu.didBeginTrackingNotification {
-                        if self.containsShortcut(menu) || self.trackingMenus.contains(where: { self.containsMenu(menu, in: $0) }) {
-                            self.trackingMenus.append(menu)
-                            self.startTrackingShortcut()
-                        }
+                    if notification.name == NSMenu.didBeginTrackingNotification,
+                       self.containsShortcut(menu) || self.trackingMenus.contains(where: { self.containsMenu(menu, in: $0) }) {
+                        self.trackingMenus.append(menu)
+                        self.startTrackingShortcut()
                     }
+                    self.prepare(menu)
                 }
             })
         }
@@ -100,6 +103,9 @@ final class MenuShortcutAppearance {
         guard !isReadingEvents, !trackingMenus.isEmpty else { return }
         isReadingEvents = true
         defer { isReadingEvents = false }
+        // AppKit tracks menus in a nested run loop. Read the current modifier state here
+        // so pressing or releasing Option updates the submenu while the menu stays open.
+        refreshTrackingLogMenus()
         var events: [NSEvent] = []
         while let event = NSApp.nextEvent(matching: .any, until: nil, inMode: .eventTracking, dequeue: true) {
             events.append(event)
@@ -129,6 +135,7 @@ final class MenuShortcutAppearance {
         trackingMenus.removeAll()
         for menu in menus.reversed() {
             menu.cancelTracking()
+            updateLogMenuVisibility(in: menu)
         }
         stopTrackingShortcut()
         action()
@@ -151,7 +158,7 @@ final class MenuShortcutAppearance {
     }
 
     private func prepareItems(in menu: NSMenu) {
-        DiagnosticLogCommands.prepare(in: menu)
+        updateLogMenuVisibility(in: menu)
         for item in menu.items {
             if item.title == title, !item.keyEquivalent.isEmpty {
                 shortcutItem = item
@@ -166,6 +173,22 @@ final class MenuShortcutAppearance {
             if let submenu = item.submenu {
                 prepareItems(in: submenu)
             }
+        }
+    }
+
+    func refreshTrackingLogMenus() {
+        for menu in trackingMenus {
+            updateLogMenuVisibility(in: menu)
+        }
+    }
+
+    private func updateLogMenuVisibility(in menu: NSMenu) {
+        guard let item = menu.item(withTitle: DiagnosticLogMenu.title), item.hasSubmenu,
+              menu.item(withTitle: title) != nil else { return }
+        let isTracking = trackingMenus.contains { $0 === menu }
+        let shouldHide = !isTracking || !modifierFlags().contains(.option)
+        if item.isHidden != shouldHide {
+            item.isHidden = shouldHide
         }
     }
 }
