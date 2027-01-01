@@ -257,6 +257,7 @@ struct photos_wallpaperApp: App {
             Button("Quit Photos Wallpaper") {
                 NSApplication.shared.terminate(nil)
             }
+            .keyboardShortcut("q", modifiers: .command)
             .disabled(isMenuInteractionDisabled)
         }
     }
