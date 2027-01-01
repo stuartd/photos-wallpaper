@@ -47,7 +47,7 @@ To run schedules such as "When I log in" at the right time, Photos Wallpaper rea
 
 ## Wallpaper History
 
-When a wallpaper is applied, Photos Wallpaper writes a plain-text history entry for the current app session. To view the history and other logs, hold Option while the Photos Wallpaper menu is open to reveal the Logs submenu.
+When a wallpaper is applied, Photos Wallpaper writes a plain-text history entry. To view the history and other logs, hold Option while the Photos Wallpaper menu is open to reveal the Logs submenu.
 
 History entries may include:
 
@@ -57,7 +57,7 @@ History entries may include:
 - the display name or screen number
 - the time the wallpaper was applied
 
-History entries are kept for the current app session and cleared when Photos Wallpaper starts, so the app does not build up a long-term record of wallpaper activity. The history log is kept locally and is not sent anywhere by the app.
+The history log is kept on your Mac across launches and is limited to 1 MB. When it rolls over, it records the truncation time and keeps up to ten recent lines.
 
 ## Runtime Diagnostics
 
@@ -72,7 +72,7 @@ Diagnostics entries may include:
 - success or failure messages from wallpaper updates
 - app errors useful for troubleshooting
 
-The runtime log starts fresh each time Photos Wallpaper launches. It stays on your Mac.
+The runtime log is kept on your Mac across launches and is limited to 1 MB. When it rolls over, it records the truncation time and keeps up to ten recent lines.
 
 ## Error Log
 

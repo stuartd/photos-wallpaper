@@ -90,8 +90,36 @@ nonisolated func debugLog(_ message: @autoclosure () -> String, failure: AppFail
     #endif
 }
 
+nonisolated struct DatedLogHeader {
+    enum Event: String, Sendable {
+        case created, truncated
+    }
+
+    let prefix: String
+
+    init(_ title: String) {
+        prefix = "\(title) - "
+    }
+
+    func line(_ event: Event, at date: Date = Date(), timeZone: TimeZone = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_GB")
+        formatter.timeZone = timeZone
+        formatter.amSymbol = "AM"
+        formatter.pmSymbol = "PM"
+        let minute = formatter.calendar.dateComponents(in: timeZone, from: date).minute
+        let timeFormat = minute == 0 ? "ha" : "h:mma"
+        formatter.dateFormat = "d MMMM yyyy 'at' \(timeFormat) (z)"
+        let localTimestamp = formatter.string(from: date).replacingOccurrences(of: "(GMT+0)", with: "(GMT)")
+        return "\(prefix)\(event.rawValue) \(localTimestamp)\n"
+    }
+}
+
 /// Appends to a plain-text log file and keeps only a bounded recent tail before it grows without bound.
 nonisolated final class BoundedLogFile {
+    static let defaultMaxSizeBytes: UInt64 = 1024 * 1024
+    static let defaultRetainedLineCount = 10
+
     private let logURL: URL
     private let fileManager: FileManager
     private let maxSizeBytes: UInt64
@@ -114,12 +142,8 @@ nonisolated final class BoundedLogFile {
 
         let data = Data(text.utf8)
         if try currentLogSize() + UInt64(data.count) > maxSizeBytes {
-            if let headerPrefix {
-                try rotateAndAppend(data, headerPrefix: headerPrefix, header: rolloverHeader())
-                return
-            }
-            let retainedText = try logLines().suffix(retainedLineCount).map { "\($0)\n" }.joined()
-            try retainedText.write(to: logURL, atomically: true, encoding: .utf8)
+            try rotateAndAppend(data, header: rolloverHeader())
+            return
         }
         let handle = try FileHandle(forWritingTo: logURL)
         defer { try? handle.close() }
@@ -127,15 +151,15 @@ nonisolated final class BoundedLogFile {
         try handle.write(contentsOf: data)
     }
 
-    private func rotateAndAppend(_ data: Data, headerPrefix: String, header: String) throws {
-        var lines = try logLines()[...]
-        if let first = lines.first, first.hasPrefix(headerPrefix) {
-            lines.removeFirst()
-        }
-
+    private func rotateAndAppend(_ data: Data, header: String) throws {
         var rolled = Data(header.utf8)
         let requiredBytes = UInt64(rolled.count) + UInt64(data.count)
         guard requiredBytes <= maxSizeBytes else { return }
+
+        var lines = try logLines()[...]
+        if let headerPrefix, lines.first?.hasPrefix(headerPrefix) == true {
+            lines.removeFirst()
+        }
         var remainingBytes = maxSizeBytes - requiredBytes
         var retained: [Substring] = []
         for line in lines.suffix(retainedLineCount).reversed() {
@@ -160,10 +184,31 @@ nonisolated final class BoundedLogFile {
         }
     }
 
-    func reset() throws {
-        let directoryURL = logURL.deletingLastPathComponent()
-        try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-        try "".write(to: logURL, atomically: true, encoding: .utf8)
+    func prepareDatedHeader(_ header: DatedLogHeader, now: Date = Date()) throws {
+        try ensureLogFileExists(initialContents: header.line(.created, at: now))
+        let attributes = try fileManager.attributesOfItem(atPath: logURL.path)
+        let size = attributes[.size] as? UInt64 ?? 0
+        if size > maxSizeBytes {
+            try rotateAndAppend(Data(), header: header.line(.truncated, at: now))
+            return
+        }
+
+        // Earlier versions wrote entries without a file header. Retain those entries and,
+        // for a nonempty file, use its original creation date when the filesystem has it.
+        let prefix = Data(header.prefix.utf8)
+        let handle = try FileHandle(forReadingFrom: logURL)
+        defer { try? handle.close() }
+        guard try handle.read(upToCount: prefix.count) != prefix else { return }
+
+        let originalDate = attributes[.creationDate] as? Date
+        let creationDate = size > 0 ? originalDate ?? now : now
+        var contents = Data(header.line(.created, at: creationDate).utf8)
+        if size + UInt64(contents.count) > maxSizeBytes {
+            try rotateAndAppend(Data(), header: header.line(.truncated, at: now))
+            return
+        }
+        contents.append(try Data(contentsOf: logURL))
+        try contents.write(to: logURL, options: .atomic)
     }
 
     private func logLines() throws -> [Substring] {
@@ -480,10 +525,7 @@ final class PlainTextLogWindow: NSObject, NSWindowDelegate {
 /// Appends a plain-text runtime log for diagnosing what the app did while running.
 nonisolated final class AppRuntimeLogger: @unchecked Sendable {
     static let shared = AppRuntimeLogger()
-
-    private static let defaultMaxLogSizeBytes: UInt64 = 5 * 1024 * 1024
-    private static let defaultRetainedLineCount = 100
-    private static let sessionLogExplanation = "Runtime log. This file starts fresh each time Photos Wallpaper launches."
+    static let header = DatedLogHeader("Runtime log")
 
     private let logURL: URL
     private let readLog: @Sendable (URL) -> String?
@@ -492,17 +534,22 @@ nonisolated final class AppRuntimeLogger: @unchecked Sendable {
     @MainActor private var logWindow: PlainTextLogWindow?
     private let writeQueue = DispatchQueue(label: "photos-wallpaper.runtime-log")
 
-    convenience init(fileManager: FileManager = .default, maxLogSizeBytes: UInt64 = defaultMaxLogSizeBytes, retainedLineCount: Int = defaultRetainedLineCount) {
+    convenience init(fileManager: FileManager = .default,
+                     maxLogSizeBytes: UInt64 = BoundedLogFile.defaultMaxSizeBytes,
+                     retainedLineCount: Int = BoundedLogFile.defaultRetainedLineCount) {
         let directoryURL = AppLogStorage.directoryURL(fileManager: fileManager)
         let logURL = directoryURL.appendingPathComponent("runtime.log")
         self.init(logURL: logURL, fileManager: fileManager, maxLogSizeBytes: maxLogSizeBytes, retainedLineCount: retainedLineCount)
     }
 
-    init(logURL: URL, fileManager: FileManager = .default, maxLogSizeBytes: UInt64 = defaultMaxLogSizeBytes, retainedLineCount: Int = defaultRetainedLineCount,
+    init(logURL: URL, fileManager: FileManager = .default,
+         maxLogSizeBytes: UInt64 = BoundedLogFile.defaultMaxSizeBytes,
+         retainedLineCount: Int = BoundedLogFile.defaultRetainedLineCount,
          readLog: @escaping @Sendable (URL) -> String? = { try? String(contentsOf: $0, encoding: .utf8) }) {
         self.logURL = logURL
         self.readLog = readLog
-        self.logFile = BoundedLogFile(logURL: logURL, fileManager: fileManager, maxSizeBytes: maxLogSizeBytes, retainedLineCount: retainedLineCount)
+        self.logFile = BoundedLogFile(logURL: logURL, fileManager: fileManager, maxSizeBytes: maxLogSizeBytes,
+                                      retainedLineCount: retainedLineCount, headerPrefix: Self.header.prefix)
 
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_GB")
@@ -510,7 +557,13 @@ nonisolated final class AppRuntimeLogger: @unchecked Sendable {
         formatter.dateFormat = "d MMMM yyyy 'at' HH:mm:ss z"
         self.dateFormatter = formatter
 
-        resetForCurrentSession()
+        do {
+            try logFile.prepareDatedHeader(Self.header)
+        } catch {
+            #if DEBUG
+            print("AppRuntimeLogger: failed to prepare the runtime log: \(error).")
+            #endif
+        }
     }
 
     func record(_ message: String, timestamp: Date = Date()) {
@@ -529,11 +582,10 @@ nonisolated final class AppRuntimeLogger: @unchecked Sendable {
         }
     }
 
-    private func readDisplayText() async -> String? {
+    func readDisplayText() async -> String? {
         await withCheckedContinuation { continuation in
             writeQueue.async {
-                let text = self.readLog(self.logURL)
-                continuation.resume(returning: text.map(Self.displayText))
+                continuation.resume(returning: self.readLog(self.logURL))
             }
         }
     }
@@ -547,34 +599,19 @@ nonisolated final class AppRuntimeLogger: @unchecked Sendable {
 
     private func write(_ text: String) {
         do {
-            try logFile.append(text)
+            try logFile.append(text, initialContents: Self.header.line(.created),
+                               rolloverHeader: Self.header.line(.truncated))
         } catch {
             #if DEBUG
             print("AppRuntimeLogger: failed to write to the runtime log: \(error).")
             #endif
         }
     }
-
-    private func resetForCurrentSession() {
-        do {
-            try logFile.reset()
-        } catch {
-            #if DEBUG
-            print("AppRuntimeLogger: failed to reset the runtime log: \(error).")
-            #endif
-        }
-    }
-
-    static func displayText(for logText: String) -> String {
-        sessionLogExplanation + "\n\n" + logText
-    }
 }
 
-/// Appends a plain-text history file for wallpaper changes in the current app session.
+/// Appends a plain-text history of wallpaper changes across app sessions.
 nonisolated final class WallpaperHistoryLogger: @unchecked Sendable, WallpaperHistoryLogging {
-    private static let defaultMaxLogSizeBytes: UInt64 = 10 * 1024 * 1024
-    private static let defaultRetainedLineCount = 100
-    private static let sessionHistoryExplanation = "Wallpaper history. This list starts fresh each time Photos Wallpaper launches."
+    static let header = DatedLogHeader("Wallpaper history log")
 
     private let logURL: URL
     private let readLog: @Sendable (URL) -> String?
@@ -587,7 +624,9 @@ nonisolated final class WallpaperHistoryLogger: @unchecked Sendable, WallpaperHi
     private let writeQueue = DispatchQueue(label: "photos-wallpaper.history-log")
     @MainActor private var historyWindow: PlainTextLogWindow?
 
-    convenience init(fileManager: FileManager = .default, maxLogSizeBytes: UInt64 = defaultMaxLogSizeBytes, retainedLineCount: Int = defaultRetainedLineCount) {
+    convenience init(fileManager: FileManager = .default,
+                     maxLogSizeBytes: UInt64 = BoundedLogFile.defaultMaxSizeBytes,
+                     retainedLineCount: Int = BoundedLogFile.defaultRetainedLineCount) {
         let directoryURL = AppLogStorage.directoryURL(fileManager: fileManager)
         let logURL = directoryURL.appendingPathComponent("wallpaper-history.log")
         let currentWallpapersURL = directoryURL.appendingPathComponent("current-wallpapers.json")
@@ -601,12 +640,13 @@ nonisolated final class WallpaperHistoryLogger: @unchecked Sendable, WallpaperHi
     init(logURL: URL,
          currentWallpapersURL: URL? = nil,
          fileManager: FileManager = .default,
-         maxLogSizeBytes: UInt64 = defaultMaxLogSizeBytes,
-         retainedLineCount: Int = defaultRetainedLineCount,
+         maxLogSizeBytes: UInt64 = BoundedLogFile.defaultMaxSizeBytes,
+         retainedLineCount: Int = BoundedLogFile.defaultRetainedLineCount,
          readLog: @escaping @Sendable (URL) -> String? = { try? String(contentsOf: $0, encoding: .utf8) }) {
         self.logURL = logURL
         self.readLog = readLog
-        self.logFile = BoundedLogFile(logURL: logURL, fileManager: fileManager, maxSizeBytes: maxLogSizeBytes, retainedLineCount: retainedLineCount)
+        self.logFile = BoundedLogFile(logURL: logURL, fileManager: fileManager, maxSizeBytes: maxLogSizeBytes,
+                                      retainedLineCount: retainedLineCount, headerPrefix: Self.header.prefix)
         self.currentWallpapersURL = currentWallpapersURL
             ?? logURL.deletingLastPathComponent().appendingPathComponent("current-wallpapers.json")
         self.fileManager = fileManager
@@ -616,7 +656,12 @@ nonisolated final class WallpaperHistoryLogger: @unchecked Sendable, WallpaperHi
         formatter.dateFormat = "d MMMM yyyy 'at' HH:mm:ss"
         self.dateFormatter = formatter
 
-        resetForCurrentSession()
+        do {
+            try logFile.prepareDatedHeader(Self.header)
+        } catch {
+            debugLog("WallpaperHistoryLogger: failed to prepare the history log: \(error).",
+                     failure: .historyLogSetup, error: error)
+        }
         loadPersistedCurrentWallpapers()
     }
 
@@ -724,19 +769,11 @@ nonisolated final class WallpaperHistoryLogger: @unchecked Sendable, WallpaperHi
                                                            screenCount: screenCount,
                                                            timestamp: timestamp,
                                                            dateFormatter: dateFormatter) + "\n"
-            try logFile.append(line)
+            try logFile.append(line, initialContents: Self.header.line(.created),
+                               rolloverHeader: Self.header.line(.truncated))
         } catch {
             debugLog("WallpaperHistoryLogger: failed to write a history entry: \(error).",
                      failure: .historyWrite, error: error)
-        }
-    }
-
-    private func resetForCurrentSession() {
-        do {
-            try logFile.reset()
-        } catch {
-            debugLog("WallpaperHistoryLogger: failed to reset the history log: \(error).",
-                     failure: .historyReset, error: error)
         }
     }
 
@@ -787,11 +824,10 @@ nonisolated final class WallpaperHistoryLogger: @unchecked Sendable, WallpaperHi
         }
     }
 
-    private func readDisplayText() async -> String? {
+    func readDisplayText() async -> String? {
         await withCheckedContinuation { continuation in
             writeQueue.async {
-                let text = self.readLog(self.logURL)
-                continuation.resume(returning: text.map(Self.displayText))
+                continuation.resume(returning: self.readLog(self.logURL))
             }
         }
     }
@@ -802,10 +838,6 @@ nonisolated final class WallpaperHistoryLogger: @unchecked Sendable, WallpaperHi
         historyWindow?.displayedTextForTesting
     }
     #endif
-
-    static func displayText(for historyText: String) -> String {
-        sessionHistoryExplanation + "\n\n" + historyText
-    }
 }
 
 nonisolated private struct PersistedCurrentWallpaper: Codable {

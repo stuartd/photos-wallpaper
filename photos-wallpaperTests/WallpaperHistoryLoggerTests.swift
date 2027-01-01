@@ -102,16 +102,47 @@ extension PhotosWallpaperTests {
         #expect(text == "two\nthree\nfour\n")
     }
 
-    @Test func runtimeLoggerClearsPreviousSessionLogOnStartup() throws {
+    @Test func datedLogHeaderUsesLocalTimeInTheRequestedFormat() throws {
+        let header = DatedLogHeader("Example log")
+        let london = try #require(TimeZone(identifier: "Europe/London"))
+        let winter = try Date("2027-01-01T18:00:00Z", strategy: .iso8601)
+        let summer = try Date("2027-07-01T18:05:00Z", strategy: .iso8601)
+
+        #expect(header.line(.created, at: winter, timeZone: london) ==
+                "\(header.prefix)created 1 January 2027 at 6PM (GMT)\n")
+        #expect(header.line(.truncated, at: summer, timeZone: london) ==
+                "\(header.prefix)truncated 1 July 2027 at 7:05PM (BST)\n")
+    }
+
+    @Test func datedLogFileTrimsOversizedLegacyLogOnStartup() throws {
+        let directory = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("legacy.log")
+        let header = DatedLogHeader("Example log")
+        let file = BoundedLogFile(logURL: url, maxSizeBytes: 128, retainedLineCount: 2, headerPrefix: header.prefix)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try (String(repeating: "x", count: 128) + "\nolder\nrecent\nlatest\n").write(to: url, atomically: true, encoding: .utf8)
+        let timestamp = Date(timeIntervalSince1970: 1_798_826_400)
+
+        try file.prepareDatedHeader(header, now: timestamp)
+
+        let rolled = try String(contentsOf: url, encoding: .utf8)
+        #expect(rolled == header.line(.truncated, at: timestamp) + "recent\nlatest\n")
+        #expect(rolled.utf8.count <= 128)
+    }
+
+    @Test func runtimeLoggerAddsHeaderToLegacyLogAndKeepsItAcrossLaunches() async throws {
         let logURL = temporaryTestDirectory().appendingPathComponent("runtime.log")
         defer { try? FileManager.default.removeItem(at: logURL.deletingLastPathComponent()) }
         try FileManager.default.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try "yesterday\n".write(to: logURL, atomically: true, encoding: .utf8)
 
-        _ = AppRuntimeLogger(logURL: logURL)
-
-        let text = try String(contentsOf: logURL, encoding: .utf8)
-        #expect(text == "")
+        let updated = AppRuntimeLogger(logURL: logURL)
+        let text = try #require(await updated.readDisplayText())
+        #expect(text.hasPrefix(AppRuntimeLogger.header.prefix + "created "))
+        #expect(text.split(separator: "\n").dropFirst() == ["yesterday"])
+        let relaunched = AppRuntimeLogger(logURL: logURL)
+        #expect(await relaunched.readDisplayText() == text)
     }
 
     @Test func runtimeLoggerWritesHumanReadableLocalTimestamps() async throws {
@@ -123,49 +154,30 @@ extension PhotosWallpaperTests {
         formatter.locale = Locale(identifier: "en_GB")
         formatter.timeZone = .current
         formatter.dateFormat = "d MMMM yyyy 'at' HH:mm:ss z"
+        let header = try #require(await logger.readDisplayText())
+        #expect(header.hasPrefix(AppRuntimeLogger.header.prefix + "created "))
 
         logger.record("hello", timestamp: timestamp)
-        let didWriteLog = await waitForCondition {
-            (try? String(contentsOf: logURL, encoding: .utf8)) == "[\(formatter.string(from: timestamp))] hello\n"
-        }
 
-        #expect(didWriteLog)
+        let expected = header + "[\(formatter.string(from: timestamp))] hello\n"
+        #expect(await logger.readDisplayText() == expected)
+        #expect(try String(contentsOf: logURL, encoding: .utf8) == expected)
     }
 
-    @Test func runtimeLoggerFormatsDiagnosticLogForAppWindow() async throws {
-        let logURL = temporaryTestDirectory().appendingPathComponent("runtime.log")
-        defer { try? FileManager.default.removeItem(at: logURL.deletingLastPathComponent()) }
-        let logger = AppRuntimeLogger(logURL: logURL)
-        let timestamp = Date(timeIntervalSince1970: 1_717_974_000)
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_GB")
-        formatter.timeZone = .current
-        formatter.dateFormat = "d MMMM yyyy 'at' HH:mm:ss z"
-
-        logger.record("hello", timestamp: timestamp)
-        let expectedLogText = "[\(formatter.string(from: timestamp))] hello\n"
-
-        let didWriteLog = await waitForCondition {
-            (try? String(contentsOf: logURL, encoding: .utf8)) == expectedLogText
-        }
-
-        #expect(didWriteLog)
-        #expect(AppRuntimeLogger.displayText(for: expectedLogText) == "Runtime log. This file starts fresh each time Photos Wallpaper launches.\n\n\(expectedLogText)")
-    }
-
-    @Test func wallpaperHistoryLoggerClearsPreviousSessionLogOnStartup() throws {
+    @Test func wallpaperHistoryLoggerAddsHeaderToLegacyLog() async throws {
         let logURL = temporaryTestDirectory().appendingPathComponent("wallpaper-history.log")
         defer { try? FileManager.default.removeItem(at: logURL.deletingLastPathComponent()) }
         try FileManager.default.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try "Photo ID OLD-ID/L0/001 was set as the wallpaper on 9 June 2026 at 13:16:18\n".write(to: logURL, atomically: true, encoding: .utf8)
+        let legacyEntry = "Photo ID OLD-ID/L0/001 was set as the wallpaper on 9 June 2026 at 13:16:18\n"
+        try legacyEntry.write(to: logURL, atomically: true, encoding: .utf8)
+        let logger = WallpaperHistoryLogger(logURL: logURL)
 
-        _ = WallpaperHistoryLogger(logURL: logURL)
-
-        let text = try String(contentsOf: logURL, encoding: .utf8)
-        #expect(text == "")
+        let text = try #require(await logger.readDisplayText())
+        #expect(text.hasPrefix(WallpaperHistoryLogger.header.prefix + "created "))
+        #expect(text.hasSuffix("\n" + legacyEntry))
     }
 
-    @Test func wallpaperHistoryLoggerFormatsSessionExplanationForAppWindow() async throws {
+    @Test func wallpaperHistoryLoggerDisplaysFileHeaderAndEntries() async throws {
         let logURL = temporaryTestDirectory().appendingPathComponent("wallpaper-history.log")
         defer { try? FileManager.default.removeItem(at: logURL.deletingLastPathComponent()) }
         let logger = WallpaperHistoryLogger(logURL: logURL)
@@ -173,16 +185,56 @@ extension PhotosWallpaperTests {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_GB")
         formatter.dateFormat = "d MMMM yyyy 'at' HH:mm:ss"
+        let header = try #require(await logger.readDisplayText())
+        #expect(header.hasPrefix(WallpaperHistoryLogger.header.prefix + "created "))
 
         logger.recordWallpaperChange(photoName: "IMG_0001.HEIC created 1 Jan 2024 at 12:00:00, id: FIRST-ID/L0/001",
                                       screenName: "Screen 1",
                                       screenCount: 1,
                                       timestamp: timestamp)
         let expectedHistoryText = "Photo ID FIRST-ID/L0/001 was set as the wallpaper on \(formatter.string(from: timestamp)) (IMG_0001.HEIC created 1 Jan 2024 at 12:00:00)\n"
-        let historyText = try String(contentsOf: logURL, encoding: .utf8)
+        #expect(await logger.readDisplayText() == header + expectedHistoryText)
+        #expect(try String(contentsOf: logURL, encoding: .utf8) == header + expectedHistoryText)
+    }
 
-        #expect(historyText == expectedHistoryText)
-        #expect(WallpaperHistoryLogger.displayText(for: historyText) == "Wallpaper history. This list starts fresh each time Photos Wallpaper launches.\n\n\(expectedHistoryText)")
+    @Test func historyAndRuntimeLogsRollAtOneMegabyteAndKeepTenRecentLines() async throws {
+        let directory = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let runtimeURL = directory.appendingPathComponent("runtime.log")
+        let historyURL = directory.appendingPathComponent("wallpaper-history.log")
+        let runtime = AppRuntimeLogger(logURL: runtimeURL)
+        let history = WallpaperHistoryLogger(logURL: historyURL)
+        let limit = 1024 * 1024
+        let priorLines = (1...12).map { "Previous line \($0)" }
+        let tail = priorLines.joined(separator: "\n") + "\n"
+        for url in [runtimeURL, historyURL] {
+            let header = try String(contentsOf: url, encoding: .utf8)
+            let padding = String(repeating: "x", count: limit - header.utf8.count - tail.utf8.count - 1)
+            try (header + padding + "\n" + tail).write(to: url, atomically: true, encoding: .utf8)
+        }
+
+        let beforeRollover = Date()
+        runtime.record("new runtime entry")
+        history.recordWallpaperDetails(photoName: "new-history-photo", screenName: "Screen 1",
+                                       screenCount: 1, timestamp: beforeRollover)
+        let runtimeText = try #require(await runtime.readDisplayText())
+        let historyText = try #require(await history.readDisplayText())
+        let afterRollover = Date()
+
+        for (text, header) in [(runtimeText, AppRuntimeLogger.header), (historyText, WallpaperHistoryLogger.header)] {
+            let lines = text.split(separator: "\n").map(String.init)
+            let first = try #require(lines.first)
+            let expectedHeaders = [beforeRollover, afterRollover].map { String(header.line(.truncated, at: $0).dropLast()) }
+            #expect(expectedHeaders.contains(first))
+            #expect(lines.dropFirst().dropLast() == priorLines.suffix(10))
+            #expect(text.utf8.count <= limit)
+        }
+        #expect(runtimeText.split(separator: "\n").last?.hasSuffix("new runtime entry") == true)
+        #expect(historyText.split(separator: "\n").last?.contains("new-history-photo") == true)
+        let relaunchedRuntime = AppRuntimeLogger(logURL: runtimeURL)
+        let relaunchedHistory = WallpaperHistoryLogger(logURL: historyURL)
+        #expect(await relaunchedRuntime.readDisplayText() == runtimeText)
+        #expect(await relaunchedHistory.readDisplayText() == historyText)
     }
 
     @Test func wallpaperHistoryEntryFormatterBuildsExpectedMultipleScreenLine() {
@@ -268,11 +320,12 @@ extension PhotosWallpaperTests {
                                                  screenCount: 2,
                                                  timestamp: timestamp)
 
+        let previousLog = try String(contentsOf: logURL, encoding: .utf8)
         let restoredLogger = WallpaperHistoryLogger(logURL: logURL)
 
         #expect(restoredLogger.currentWallpaperIdentifiersSnapshot() == ["FIRST-ID/L0/001", "SECOND-ID/L0/001"])
         #expect(restoredLogger.currentSessionWallpaperIdentifiersSnapshot().isEmpty)
-        #expect(try String(contentsOf: logURL, encoding: .utf8) == "")
+        #expect(try String(contentsOf: logURL, encoding: .utf8) == previousLog)
     }
 
     @Test func wallpaperHistoryLoggerSnapshotsOnlyWallpapersSetInTheCurrentSession() {

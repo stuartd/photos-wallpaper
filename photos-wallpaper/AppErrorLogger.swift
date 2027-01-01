@@ -17,7 +17,7 @@ nonisolated enum AppFailure: String, Sendable {
     case albumOpen = "Could not open the Photos album."
     case photosOpen = "Could not open Photos."
     case historyWrite = "Could not write wallpaper history."
-    case historyReset = "Could not reset wallpaper history."
+    case historyLogSetup = "Could not prepare the wallpaper history log."
     case currentWallpaperRead = "Could not load the current wallpaper state."
     case currentWallpaperWrite = "Could not save the current wallpaper state."
     case loginItem = "Could not update Start at Login."
@@ -64,8 +64,7 @@ nonisolated struct CrashSummary: Sendable {
 
 nonisolated final class AppErrorLogger: NSObject, MXMetricManagerSubscriber, @unchecked Sendable {
     static let shared = AppErrorLogger(directory: AppLogStorage.directoryURL(fileManager: .default))
-    static let maxSizeBytes: UInt64 = 1024 * 1024
-    private static let retainedErrorCount = 10
+    static let maxSizeBytes = BoundedLogFile.defaultMaxSizeBytes
     private static let headerPrefix = "Error log file "
     private let logURL: URL
     private let markerURL: URL
@@ -79,7 +78,7 @@ nonisolated final class AppErrorLogger: NSObject, MXMetricManagerSubscriber, @un
         logURL = directory.appendingPathComponent("errors.log")
         markerURL = directory.appendingPathComponent("session-running")
         file = BoundedLogFile(logURL: logURL, maxSizeBytes: Self.maxSizeBytes,
-                              retainedLineCount: Self.retainedErrorCount, headerPrefix: Self.headerPrefix)
+                              retainedLineCount: BoundedLogFile.defaultRetainedLineCount, headerPrefix: Self.headerPrefix)
     }
 
     /// Only the instance holding the app lock starts a session. The shared logger
