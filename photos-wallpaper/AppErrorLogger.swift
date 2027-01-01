@@ -65,12 +65,14 @@ nonisolated struct CrashSummary: Sendable {
 nonisolated final class AppErrorLogger: NSObject, MXMetricManagerSubscriber, @unchecked Sendable {
     static let shared = AppErrorLogger(directory: AppLogStorage.directoryURL(fileManager: .default))
     static let maxSizeBytes = BoundedLogFile.defaultMaxSizeBytes
-    private static let headerPrefix = "Error log file "
+    static let header = DatedLogHeader("Error log")
+    private static let legacyHeaderPrefix = "Error log file "
     private let logURL: URL
     private let markerURL: URL
     private let file: BoundedLogFile
     private let versions: LogVersions
     private let queue = DispatchQueue(label: "photos-wallpaper.error-log")
+    private var didPrepareLog = false
     @MainActor private var window: PlainTextLogWindow?
 
     init(directory: URL, versions: LogVersions = .current) {
@@ -78,7 +80,7 @@ nonisolated final class AppErrorLogger: NSObject, MXMetricManagerSubscriber, @un
         logURL = directory.appendingPathComponent("errors.log")
         markerURL = directory.appendingPathComponent("session-running")
         file = BoundedLogFile(logURL: logURL, maxSizeBytes: Self.maxSizeBytes,
-                              retainedLineCount: BoundedLogFile.defaultRetainedLineCount, headerPrefix: Self.headerPrefix)
+                              retainedLineCount: BoundedLogFile.defaultRetainedLineCount, headerPrefix: Self.header.prefix)
     }
 
     /// Only the instance holding the app lock starts a session. The shared logger
@@ -95,7 +97,7 @@ nonisolated final class AppErrorLogger: NSObject, MXMetricManagerSubscriber, @un
     func beginSession(now: Date = Date()) {
         queue.sync {
             do {
-                try file.ensureLogFileExists(initialContents: Self.fileHeader(at: now))
+                try prepareLog(at: now)
                 let previousVersions: LogVersions?
                 if FileManager.default.fileExists(atPath: markerURL.path) {
                     // Earlier builds wrote an empty marker, so their version is unknown.
@@ -157,18 +159,31 @@ nonisolated final class AppErrorLogger: NSObject, MXMetricManagerSubscriber, @un
     }
 
     private func append(_ message: String, at timestamp: Date, versions: LogVersions) throws {
+        if !didPrepareLog { try prepareLog(at: Date()) }
         try file.append("[\(timestamp.ISO8601Format())] [\(versions.app) (\(versions.build)), macOS \(versions.system)] \(message)\n",
-                        initialContents: Self.fileHeader(at: Date()),
-                        rolloverHeader: Self.fileHeader(at: Date(), truncated: true))
+                        initialContents: Self.header.line(.created),
+                        rolloverHeader: Self.header.line(.truncated))
     }
 
-    private static func fileHeader(at timestamp: Date, truncated: Bool = false) -> String {
+    private func prepareLog(at now: Date) throws {
+        try file.prepareDatedHeader(Self.header, now: now) { line in
+            Self.reformatLegacyHeader(line, fallbackDate: now)
+        }
+        didPrepareLog = true
+    }
+
+    private static func reformatLegacyHeader(_ line: Substring, fallbackDate: Date) -> String? {
+        guard line.hasPrefix(legacyHeaderPrefix) else { return nil }
+        let fields = line.dropFirst(legacyHeaderPrefix.count).split(separator: " ", maxSplits: 2)
+        guard fields.count == 3, fields[1] == "at",
+              let event = DatedLogHeader.Event(rawValue: String(fields[0])) else { return nil }
+
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_GB")
         formatter.timeZone = .current
         formatter.dateFormat = "HH:mm:ss z 'on the' d MMMM yyyy"
-        let action = truncated ? "truncated" : "created"
-        return "\(headerPrefix)\(action) at \(formatter.string(from: timestamp))\n"
+        let date = formatter.date(from: String(fields[2])) ?? fallbackDate
+        return header.line(event, at: date)
     }
 
     @MainActor

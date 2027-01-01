@@ -14,19 +14,29 @@ extension PhotosWallpaperTests {
 
         let url = directory.appendingPathComponent("errors.log")
         let initial = try String(contentsOf: url, encoding: .utf8)
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_GB")
-        formatter.timeZone = .current
-        formatter.dateFormat = "HH:mm:ss z"
-        #expect(initial.hasPrefix("Error log file created at \(formatter.string(from: createdAt))"))
-        formatter.dateFormat = "d MMMM yyyy"
-        #expect(initial.hasSuffix(" on the \(formatter.string(from: createdAt))\n"))
-        #expect(initial.split(separator: "\n").count == 1)
+        #expect(initial == AppErrorLogger.header.line(.created, at: createdAt))
 
         logger.endSession()
         let relaunched = AppErrorLogger(directory: directory)
         relaunched.beginSession(now: createdAt.addingTimeInterval(86_400))
         #expect(await relaunched.readDisplayText() == initial)
+    }
+
+    @Test(arguments: [DatedLogHeader.Event.created, .truncated])
+    func errorLogReformatsLegacyHeaderAndPreservesEntries(event: DatedLogHeader.Event) async throws {
+        let directory = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent("errors.log")
+        let entry = "Previous error\n"
+        let legacyHeader = "Error log file \(event.rawValue) at 19:34:00 GMT+0 on the 1 January 2027\n"
+        try (legacyHeader + entry).write(to: url, atomically: true, encoding: .utf8)
+        let originalDate = try Date("2027-01-01T19:34:00Z", strategy: .iso8601)
+
+        let logger = AppErrorLogger(directory: directory)
+        logger.beginSession(now: originalDate.addingTimeInterval(86_400))
+
+        #expect(await logger.readDisplayText() == AppErrorLogger.header.line(event, at: originalDate) + entry)
     }
 
     @Test func firstErrorCanCreateLogBeforeSessionStarts() async throws {
@@ -37,7 +47,7 @@ extension PhotosWallpaperTests {
 
         let entries = await logger.readDisplayText().split(separator: "\n")
         try #require(entries.count == 2)
-        #expect(entries[0].hasPrefix("Error log file created at "))
+        #expect(entries[0].hasPrefix(AppErrorLogger.header.prefix + "created "))
         #expect(entries[1].hasSuffix(AppFailure.imageRequest.rawValue))
     }
 
@@ -154,13 +164,8 @@ extension PhotosWallpaperTests {
         let text = await logger.readDisplayText()
         let entries = text.split(separator: "\n")
         try #require(entries.count == 12)
-        #expect(entries[0].hasPrefix("Error log file truncated at "))
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_GB")
-        formatter.timeZone = .current
-        formatter.dateFormat = "d MMMM yyyy"
-        let rolloverDates = [beforeRollover, Date()].map { formatter.string(from: $0) }
-        #expect(rolloverDates.contains { entries[0].hasSuffix($0) })
+        let rolloverHeaders = [beforeRollover, Date()].map { AppErrorLogger.header.line(.truncated, at: $0).dropLast() }
+        #expect(rolloverHeaders.contains(entries[0]))
         #expect(entries.dropFirst().dropLast().map(String.init) == Array(priorEntries.suffix(10)))
         #expect(entries[11].hasSuffix(AppFailure.cycleTimeout.rawValue))
         #expect(text.utf8.count <= AppErrorLogger.maxSizeBytes)

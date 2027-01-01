@@ -184,7 +184,8 @@ nonisolated final class BoundedLogFile {
         }
     }
 
-    func prepareDatedHeader(_ header: DatedLogHeader, now: Date = Date()) throws {
+    func prepareDatedHeader(_ header: DatedLogHeader, now: Date = Date(),
+                            reformatLegacyHeader: ((Substring) -> String?)? = nil) throws {
         try ensureLogFileExists(initialContents: header.line(.created, at: now))
         let attributes = try fileManager.attributesOfItem(atPath: logURL.path)
         let size = attributes[.size] as? UInt64 ?? 0
@@ -193,21 +194,30 @@ nonisolated final class BoundedLogFile {
             return
         }
 
-        // Earlier versions wrote entries without a file header. Retain those entries and,
-        // for a nonempty file, use its original creation date when the filesystem has it.
+        // Earlier versions used a different header or wrote entries without one.
         let prefix = Data(header.prefix.utf8)
         let handle = try FileHandle(forReadingFrom: logURL)
         defer { try? handle.close() }
         guard try handle.read(upToCount: prefix.count) != prefix else { return }
 
-        let originalDate = attributes[.creationDate] as? Date
-        let creationDate = size > 0 ? originalDate ?? now : now
-        var contents = Data(header.line(.created, at: creationDate).utf8)
-        if size + UInt64(contents.count) > maxSizeBytes {
+        let existing = try Data(contentsOf: logURL)
+        var contents: Data
+        if let reformatLegacyHeader,
+           let newline = existing.firstIndex(of: 0x0A),
+           let firstLine = String(data: existing[..<newline], encoding: .utf8),
+           let reformatted = reformatLegacyHeader(firstLine[...]) {
+            contents = Data(reformatted.utf8)
+            contents.append(existing[existing.index(after: newline)...])
+        } else {
+            let originalDate = attributes[.creationDate] as? Date
+            let creationDate = size > 0 ? originalDate ?? now : now
+            contents = Data(header.line(.created, at: creationDate).utf8)
+            contents.append(existing)
+        }
+        if UInt64(contents.count) > maxSizeBytes {
             try rotateAndAppend(Data(), header: header.line(.truncated, at: now))
             return
         }
-        contents.append(try Data(contentsOf: logURL))
         try contents.write(to: logURL, options: .atomic)
     }
 
